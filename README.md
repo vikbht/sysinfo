@@ -2,7 +2,15 @@
 
 A lightweight, native macOS menu bar utility (`LSUIElement`, zero third-party dependencies) that surfaces real-time Wi-Fi RF health, link speed, live throughput, and gateway/internet ping latency directly from the macOS menu bar.
 
-Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and **BSD sockets** (`getifaddrs`), compiling to a ~777 KB native Apple Silicon/macOS app bundle.
+Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and **BSD sockets** (`getifaddrs`), compiling to a lightweight native Apple Silicon/macOS app bundle.
+
+---
+
+## Screenshots
+
+| Dark Mode (Stacked Throughput) | Light Mode (RSSI Readout) | Settings |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/dashboard-dark.png" alt="SysInfo Wi-Fi Dark Mode Popover" width="290" /> | <img src="./docs/screenshots/dashboard-light.png" alt="SysInfo Wi-Fi Light Mode Popover" width="290" /> | <img src="./docs/screenshots/settings-dark.png" alt="SysInfo Wi-Fi Settings" width="290" /> |
 
 ---
 

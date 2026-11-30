@@ -123,8 +123,8 @@ struct PopoverView: View {
 
     private var metricsGridSection: some View {
         let s = state.snapshot
-        return Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-            GridRow {
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 metricCell(
                     title: "Signal (RSSI)",
                     badge: s.quality.signalTag,
@@ -139,8 +139,11 @@ struct PopoverView: View {
                     value: s.noise.map { "\($0) dBm" } ?? "—"
                 )
             }
+            .fixedSize(horizontal: false, vertical: true)
+
             Divider()
-            GridRow {
+
+            HStack(spacing: 0) {
                 metricCell(
                     title: "Link Speed (Tx)",
                     badge: s.channelWidth ?? "",
@@ -150,6 +153,7 @@ struct PopoverView: View {
                 Divider()
                 throughputCell(snapshot: s)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

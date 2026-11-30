@@ -203,6 +203,19 @@ public final class AppState {
         }
     }
 
+    /// Populates deterministic preview telemetry for SwiftUI previews and documentation screenshots.
+    public func applyPreviewData(
+        snapshot: WiFiSnapshot,
+        history: [SignalHistoryPoint],
+        speedTestState: SpeedTestState,
+        locationState: LocationAuthorizationState = .authorized
+    ) {
+        self.snapshot = snapshot
+        self.history = history
+        self.speedTestState = speedTestState
+        self.locationState = locationState
+    }
+
     private func restartPollingLoop() {
         pollingTask?.cancel()
         let interval = pollInterval

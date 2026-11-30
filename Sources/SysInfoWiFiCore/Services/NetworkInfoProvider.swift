@@ -21,6 +21,13 @@ public final class NetworkInfoProvider: Sendable {
         return NetworkAddresses(localIPv4: localIP, gatewayIPv4: gatewayIP)
     }
 
+    public static func isValidIPv4(_ address: String) -> Bool {
+        var sinAddr = in_addr()
+        return address.withCString { cString in
+            inet_pton(AF_INET, cString, &sinAddr) == 1
+        }
+    }
+
     private static func readLocalIPv4(interfaceName: String) -> String? {
         var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddrPtr) == 0, let firstAddr = ifaddrPtr else {
@@ -36,12 +43,12 @@ public final class NetworkInfoProvider: Sendable {
                let addr = entry.ifa_addr,
                addr.pointee.sa_family == UInt8(AF_INET)
             {
-                var addrIn = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                var addrIn = UnsafeRawPointer(addr).loadUnaligned(as: sockaddr_in.self)
                 var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 if inet_ntop(AF_INET, &addrIn.sin_addr, &buffer, socklen_t(INET_ADDRSTRLEN)) != nil {
                     let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
                     let ip = String(decoding: bytes, as: UTF8.self)
-                    if !ip.isEmpty {
+                    if isValidIPv4(ip) {
                         return ip
                     }
                 }
@@ -57,10 +64,13 @@ public final class NetworkInfoProvider: Sendable {
             return nil
         }
 
-        // First check global IPv4 state if its PrimaryInterface matches (or as primary fallback)
+        // First check global IPv4 state if its PrimaryInterface matches
         if let globalDict = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any] {
             let primaryIface = globalDict["PrimaryInterface"] as? String
-            if primaryIface == interfaceName, let router = globalDict["Router"] as? String, !router.isEmpty {
+            if primaryIface == interfaceName,
+               let router = globalDict["Router"] as? String,
+               isValidIPv4(router)
+            {
                 return router
             }
         }
@@ -72,17 +82,17 @@ public final class NetworkInfoProvider: Sendable {
                    let iface = dict["InterfaceName"] as? String,
                    iface == interfaceName,
                    let router = dict["Router"] as? String,
-                   !router.isEmpty
+                   isValidIPv4(router)
                 {
                     return router
                 }
             }
         }
 
-        // Fallback to global router if available
+        // Fallback to global router if valid IPv4
         if let globalDict = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
            let router = globalDict["Router"] as? String,
-           !router.isEmpty
+           isValidIPv4(router)
         {
             return router
         }

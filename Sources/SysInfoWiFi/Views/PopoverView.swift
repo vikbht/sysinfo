@@ -8,6 +8,8 @@ import SysInfoWiFiCore
 final class PopoverUIState {
     var showingSettings = false
     var copiedFeedback = false
+    var draftPingHost = ""
+    var pingHostError: String?
 }
 
 struct PopoverView: View {
@@ -17,7 +19,7 @@ struct PopoverView: View {
     var body: some View {
         VStack(spacing: 0) {
             if uiState.showingSettings {
-                SettingsView(state: state) {
+                SettingsView(state: state, uiState: uiState) {
                     uiState.showingSettings = false
                 }
             } else {
@@ -319,6 +321,8 @@ struct PopoverView: View {
             .help("Refresh now")
 
             Button {
+                uiState.draftPingHost = state.pingHost
+                uiState.pingHostError = nil
                 uiState.showingSettings = true
             } label: {
                 Image(systemName: "gearshape")

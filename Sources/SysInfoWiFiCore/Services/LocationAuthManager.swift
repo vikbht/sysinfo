@@ -19,6 +19,7 @@ public final class LocationAuthManager: NSObject, CLLocationManagerDelegate {
 
     public override init() {
         super.init()
+        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         manager.delegate = self
         state = Self.mapStatus(manager.authorizationStatus)
     }

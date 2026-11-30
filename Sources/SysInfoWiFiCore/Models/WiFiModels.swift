@@ -1,5 +1,45 @@
 import Foundation
 
+public enum TextSanitizer {
+    private static let bidiControlScalars: Set<UInt32> = [
+        0x061C, // ARABIC LETTER MARK
+        0x200E, // LEFT-TO-RIGHT MARK
+        0x200F, // RIGHT-TO-LEFT MARK
+        0x202A, // LRE
+        0x202B, // RLE
+        0x202C, // PDF
+        0x202D, // LRO
+        0x202E, // RLO
+        0x2066, // LRI
+        0x2067, // RLI
+        0x2068, // FSI
+        0x2069  // PDI
+    ]
+
+    /// Strips control characters, newlines, and Unicode bidirectional override characters from untrusted network strings.
+    public static func sanitizeNetworkIdentifier(_ raw: String?, maxLength: Int = 64) -> String? {
+        guard let raw else { return nil }
+        let filteredScalars = raw.unicodeScalars.filter { scalar in
+            if scalar.value < 0x20 || scalar.value == 0x7F { return false }
+            if bidiControlScalars.contains(scalar.value) { return false }
+            if CharacterSet.controlCharacters.contains(scalar) { return false }
+            return true
+        }
+        let cleaned = String(String.UnicodeScalarView(filteredScalars))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(maxLength))
+    }
+
+    /// Masks middle octets of a MAC/BSSID (e.g. "a4:2b:8c:19:f0:11" -> "a4:2b:8c:xx:xx:11") to reduce geolocation exposure.
+    public static func redactBSSID(_ bssid: String?) -> String? {
+        guard let cleaned = sanitizeNetworkIdentifier(bssid, maxLength: 32) else { return nil }
+        let octets = cleaned.split(separator: ":")
+        guard octets.count == 6 else { return "<Redacted>" }
+        return "\(octets[0]):\(octets[1]):\(octets[2]):xx:xx:\(octets[5])"
+    }
+}
+
 public enum SignalQuality: String, Sendable, Equatable {
     case excellent
     case good
@@ -336,15 +376,23 @@ public struct WiFiSnapshot: Sendable, Equatable {
         }
     }
 
-    public func diagnosticsReport() -> String {
+    public func diagnosticsReport(redactSensitive: Bool = true) -> String {
         let formatter = ISO8601DateFormatter()
+        let safeSSID = TextSanitizer.sanitizeNetworkIdentifier(ssid) ?? "<Redacted / Unavailable>"
+        let safeBSSID: String
+        if redactSensitive {
+            safeBSSID = TextSanitizer.redactBSSID(bssid) ?? "<Redacted / Unavailable>"
+        } else {
+            safeBSSID = TextSanitizer.sanitizeNetworkIdentifier(bssid, maxLength: 32) ?? "<Redacted / Unavailable>"
+        }
+
         let lines: [String] = [
             "SysInfo Wi-Fi Diagnostics (\(formatter.string(from: timestamp)))",
             "----------------------------------------",
             "Status:       \(isConnected ? "Connected (\(quality.label), \(qualityScore)%)" : (isPowerOn ? "Disconnected" : "Wi-Fi Off"))",
             "Interface:    \(interfaceName)",
-            "SSID:         \(ssid ?? "<Redacted / Unavailable>")",
-            "BSSID:        \(bssid ?? "<Redacted / Unavailable>")",
+            "SSID:         \(safeSSID)",
+            "BSSID:        \(safeBSSID)",
             "PHY / Band:   \(phyMode ?? "—") · \(channelSummary)",
             "Signal RSSI:  \(rssi.map { "\($0) dBm" } ?? "—")",
             "Noise Floor:  \(noise.map { "\($0) dBm" } ?? "—")",

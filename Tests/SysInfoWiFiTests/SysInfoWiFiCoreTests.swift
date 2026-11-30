@@ -41,7 +41,7 @@ struct SysInfoWiFiCoreTests {
         #expect(tiny == .zero)
     }
 
-    @Test("PingMonitor parses macOS ping output and validates hosts")
+    @Test("PingMonitor parses macOS ping output and strictly validates hosts")
     func pingParsingAndValidation() {
         let sampleOutput = """
         PING 1.1.1.1 (1.1.1.1): 56 data bytes
@@ -62,15 +62,53 @@ struct SysInfoWiFiCoreTests {
         """
         #expect(PingMonitor.parseLatencyMs(from: timeoutOutput) == nil)
 
+        // Valid IPv4 and RFC-1123 hostnames
         #expect(PingMonitor.isValidHost("1.1.1.1"))
         #expect(PingMonitor.isValidHost("192.168.1.1"))
         #expect(PingMonitor.isValidHost("dns.google"))
+        #expect(PingMonitor.isValidHost("one.one.one.one"))
+        #expect(PingMonitor.isValidHost("my-router.local"))
+
+        // Rejected: flags, whitespace, IPv6 colons, malformed dots/hyphens, shell metachars
         #expect(!PingMonitor.isValidHost("-c 5 1.1.1.1"))
+        #expect(!PingMonitor.isValidHost("-f"))
+        #expect(!PingMonitor.isValidHost(" 1.1.1.1"))
+        #expect(!PingMonitor.isValidHost("1.1.1.1 "))
         #expect(!PingMonitor.isValidHost("1.1.1.1; rm -rf /"))
+        #expect(!PingMonitor.isValidHost("::1"))
+        #expect(!PingMonitor.isValidHost("a..b.com"))
+        #expect(!PingMonitor.isValidHost(".example.com"))
+        #expect(!PingMonitor.isValidHost("example.com."))
+        #expect(!PingMonitor.isValidHost("bad-.example.com"))
+        #expect(!PingMonitor.isValidHost("1.2.3.999"))
+        #expect(!PingMonitor.isValidHost("12345"))
         #expect(!PingMonitor.isValidHost(""))
     }
 
-    @Test("Menu bar text formats every display mode")
+    @Test("NetworkInfoProvider validates strict IPv4 strings")
+    func ipv4Validation() {
+        #expect(NetworkInfoProvider.isValidIPv4("192.168.1.1"))
+        #expect(NetworkInfoProvider.isValidIPv4("10.0.0.1"))
+        #expect(!NetworkInfoProvider.isValidIPv4("256.1.1.1"))
+        #expect(!NetworkInfoProvider.isValidIPv4("192.168.1.1;id"))
+        #expect(!NetworkInfoProvider.isValidIPv4("::1"))
+        #expect(!NetworkInfoProvider.isValidIPv4("router.local"))
+    }
+
+    @Test("TextSanitizer strips control/bidi characters and redacts BSSID")
+    func textSanitizationAndRedaction() {
+        let rogueSSID = "Corp\u{202E}WiFi\nStatus: Fake\r\u{0007}"
+        let cleaned = TextSanitizer.sanitizeNetworkIdentifier(rogueSSID)
+        #expect(cleaned == "CorpWiFiStatus: Fake")
+        #expect(cleaned?.contains("\n") == false)
+        #expect(cleaned?.contains("\u{202E}") == false)
+
+        #expect(TextSanitizer.redactBSSID("a4:2b:8c:19:f0:11") == "a4:2b:8c:xx:xx:11")
+        #expect(TextSanitizer.redactBSSID("invalid") == "<Redacted>")
+        #expect(TextSanitizer.redactBSSID(nil) == nil)
+    }
+
+    @Test("Menu bar text formats every display mode and redacts diagnostics by default")
     func menuBarFormatting() {
         let snapshot = WiFiSnapshot(
             interfaceName: "en0",
@@ -107,10 +145,15 @@ struct SysInfoWiFiCoreTests {
         #expect(snapshot.menuBarText(for: .latency) == "14 ms")
         #expect(snapshot.menuBarText(for: .iconOnly) == nil)
 
-        let report = snapshot.diagnosticsReport()
-        #expect(report.contains("Home-5G"))
-        #expect(report.contains("-52 dBm"))
-        #expect(report.contains("2.3 ms"))
-        #expect(report.contains("14 ms"))
+        let redactedReport = snapshot.diagnosticsReport()
+        #expect(redactedReport.contains("Home-5G"))
+        #expect(redactedReport.contains("a4:2b:8c:xx:xx:11"))
+        #expect(!redactedReport.contains("a4:2b:8c:19:f0:11"))
+        #expect(redactedReport.contains("-52 dBm"))
+        #expect(redactedReport.contains("2.3 ms"))
+        #expect(redactedReport.contains("14 ms"))
+
+        let unredactedReport = snapshot.diagnosticsReport(redactSensitive: false)
+        #expect(unredactedReport.contains("a4:2b:8c:19:f0:11"))
     }
 }

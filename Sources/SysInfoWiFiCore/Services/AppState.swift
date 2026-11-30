@@ -45,8 +45,9 @@ public final class AppState {
     public var pingHost: String {
         didSet {
             let sanitized = pingHost.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaults.set(sanitized.isEmpty ? "1.1.1.1" : sanitized, forKey: Keys.pingHost)
-            if pingEnabled {
+            let resolved = PingMonitor.isValidHost(sanitized) ? sanitized : "1.1.1.1"
+            defaults.set(resolved, forKey: Keys.pingHost)
+            if pingEnabled && PingMonitor.isValidHost(sanitized) {
                 triggerPingIfNeeded(force: true)
             }
         }
@@ -75,6 +76,7 @@ public final class AppState {
     private var lastPingTimestamp: Date = .distantPast
     private var pollingTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var pathDebounceTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
@@ -94,7 +96,9 @@ public final class AppState {
         let savedInterval = defaults.double(forKey: Keys.pollInterval)
         let interval = [1.0, 2.0, 5.0].contains(savedInterval) ? savedInterval : 2.0
         let savedPingEnabled = defaults.object(forKey: Keys.pingEnabled) as? Bool ?? true
-        let savedPingHost = defaults.string(forKey: Keys.pingHost) ?? "1.1.1.1"
+        let rawSavedPingHost = (defaults.string(forKey: Keys.pingHost) ?? "1.1.1.1")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedPingHost = PingMonitor.isValidHost(rawSavedPingHost) ? rawSavedPingHost : "1.1.1.1"
 
         self.menuBarMode = savedMode
         self.pollInterval = interval
@@ -128,6 +132,8 @@ public final class AppState {
         pollingTask = nil
         pingTask?.cancel()
         pingTask = nil
+        pathDebounceTask?.cancel()
+        pathDebounceTask = nil
         pathMonitor?.cancel()
         pathMonitor = nil
         if let sleepObserver {
@@ -154,9 +160,12 @@ public final class AppState {
     }
 
     public func copyDiagnosticsToClipboard() {
-        let report = snapshot.diagnosticsReport()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(report, forType: .string)
+        let report = snapshot.diagnosticsReport(redactSensitive: true)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(report, forType: .string)
+        // Signal clipboard history managers not to retain network identifiers
+        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         lastDiagnosticsCopiedAt = Date()
     }
 
@@ -284,7 +293,14 @@ public final class AppState {
         monitor.pathUpdateHandler = { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.isSleeping else { return }
-                self.refreshNow()
+                self.pathDebounceTask?.cancel()
+                self.pathDebounceTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled, let self, !self.isSleeping else { return }
+                    let wasConnected = self.snapshot.isConnected
+                    self.refreshRFAndNetwork()
+                    self.triggerPingIfNeeded(force: !wasConnected && self.snapshot.isConnected)
+                }
             }
         }
         monitor.start(queue: DispatchQueue(label: "com.sysinfo.wifi.pathmonitor", qos: .utility))

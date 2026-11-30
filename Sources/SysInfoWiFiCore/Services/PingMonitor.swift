@@ -1,6 +1,9 @@
+import Darwin
 import Foundation
 
 public final class PingMonitor: Sendable {
+    private static let maxOutputBytes = 8_192
+
     public init() {}
 
     /// Measures gateway and internet ICMP RTT concurrently without blocking the caller.
@@ -9,7 +12,7 @@ public final class PingMonitor: Sendable {
         let targetInternet = trimmedInternet.isEmpty ? "1.1.1.1" : trimmedInternet
 
         async let gatewayRtt: Double? = {
-            guard let gatewayHost, !gatewayHost.isEmpty else { return nil }
+            guard let gatewayHost, NetworkInfoProvider.isValidIPv4(gatewayHost) else { return nil }
             return await self.pingOnce(host: gatewayHost, timeoutMs: 1200)
         }()
 
@@ -26,59 +29,113 @@ public final class PingMonitor: Sendable {
     }
 
     public func pingOnce(host: String, timeoutMs: Int = 1500) async -> Double? {
-        guard Self.isValidHost(host) else { return nil }
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidHost(trimmed) else { return nil }
+
+        let clampedTimeoutMs = max(250, min(5000, timeoutMs))
+        let hardDeadlineSeconds = Double(clampedTimeoutMs) / 1000.0 + 1.5
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/sbin/ping")
-        process.arguments = ["-c", "1", "-n", "-W", "\(timeoutMs)", "-t", "2", host]
+        process.environment = [:]
+        process.arguments = ["-c", "1", "-n", "-W", "\(clampedTimeoutMs)", "-t", "2", "--", trimmed]
 
         let outputPipe = Pipe()
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
 
+        let coordinator = ProcessCoordinator(process: process)
+
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let gate = ContinuationGate()
+                // Watchdog timer guards against stalled DNS resolution (getaddrinfo)
+                let watchdog = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                watchdog.schedule(deadline: .now() + hardDeadlineSeconds)
+                watchdog.setEventHandler {
+                    coordinator.cancelOrTerminate()
+                }
 
                 process.terminationHandler = { proc in
-                    let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+                    watchdog.cancel()
+                    let data = (try? outputPipe.fileHandleForReading.read(upToCount: Self.maxOutputBytes)) ?? Data()
                     try? outputPipe.fileHandleForReading.close()
                     let text = String(data: data, encoding: .utf8) ?? ""
                     let ms = (proc.terminationStatus == 0) ? Self.parseLatencyMs(from: text) : nil
-                    if gate.claim() {
+                    if coordinator.claimResume() {
                         continuation.resume(returning: ms)
                     }
                 }
 
+                if Task.isCancelled || !coordinator.markLaunching() {
+                    watchdog.cancel()
+                    try? outputPipe.fileHandleForReading.close()
+                    try? outputPipe.fileHandleForWriting.close()
+                    if coordinator.claimResume() {
+                        continuation.resume(returning: nil)
+                    }
+                    return
+                }
+
                 do {
                     try process.run()
+                    // Close parent's write end so EOF is observed cleanly when child exits
+                    try? outputPipe.fileHandleForWriting.close()
+                    coordinator.markLaunched()
+                    watchdog.resume()
                 } catch {
+                    watchdog.cancel()
                     try? outputPipe.fileHandleForReading.close()
-                    if gate.claim() {
+                    try? outputPipe.fileHandleForWriting.close()
+                    if coordinator.claimResume() {
                         continuation.resume(returning: nil)
                     }
                 }
             }
         } onCancel: {
-            if process.isRunning {
-                process.terminate()
-            }
+            coordinator.cancelOrTerminate()
         }
     }
 
-    /// Validates host strings before passing to `/sbin/ping` (disallows whitespace or leading flags).
+    /// Validates that `host` is a strict IPv4 address or RFC-1123 hostname (no leading/trailing whitespace, flags, colons, or shell characters).
     public static func isValidHost(_ host: String) -> Bool {
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("-"), trimmed.count <= 253 else {
+        guard !host.isEmpty, host.count <= 253 else { return false }
+        // Reject leading/trailing whitespace so callers must pass a clean host
+        guard host.trimmingCharacters(in: .whitespacesAndNewlines) == host else { return false }
+
+        if NetworkInfoProvider.isValidIPv4(host) {
+            return true
+        }
+
+        // Strict RFC-1123 hostname validation (labels 1..63 chars, alphanumeric + interior hyphens)
+        guard !host.hasPrefix("."), !host.hasSuffix("."), !host.hasPrefix("-") else {
             return false
         }
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:")
-        return trimmed.unicodeScalars.allSatisfy { allowed.contains($0) }
+
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.isEmpty else { return false }
+
+        for label in labels {
+            guard !label.isEmpty, label.count <= 63 else { return false }
+            guard !label.hasPrefix("-"), !label.hasSuffix("-") else { return false }
+            let validChars = label.unicodeScalars.allSatisfy { scalar in
+                (scalar.value >= 0x30 && scalar.value <= 0x39) || // 0-9
+                (scalar.value >= 0x41 && scalar.value <= 0x5A) || // A-Z
+                (scalar.value >= 0x61 && scalar.value <= 0x7A) || // a-z
+                scalar.value == 0x2D                               // -
+            }
+            guard validChars else { return false }
+        }
+
+        // Reject all-numeric last label (invalid TLD / ambiguous octal/integer IP)
+        if let lastLabel = labels.last, lastLabel.allSatisfy(\.isNumber) {
+            return false
+        }
+
+        return true
     }
 
     /// Parses RTT in milliseconds from macOS `/sbin/ping` output.
     public static func parseLatencyMs(from output: String) -> Double? {
-        // Match per-packet line: "... time=12.345 ms"
         if let timeRange = output.range(of: "time=") {
             let tail = output[timeRange.upperBound...]
             let token = tail.prefix { $0.isNumber || $0 == "." }
@@ -87,7 +144,6 @@ public final class PingMonitor: Sendable {
             }
         }
 
-        // Fallback: summary line "round-trip min/avg/max/stddev = 1.234/1.234/1.234/0.000 ms"
         if let summaryRange = output.range(of: "stddev = ") {
             let tail = output[summaryRange.upperBound...]
             let parts = tail.split(separator: "/")
@@ -100,15 +156,48 @@ public final class PingMonitor: Sendable {
     }
 }
 
-private final class ContinuationGate: @unchecked Sendable {
+private final class ProcessCoordinator: @unchecked Sendable {
     private let lock = NSLock()
-    private var claimed = false
+    private let process: Process
+    private var cancelled = false
+    private var launched = false
+    private var resumed = false
 
-    func claim() -> Bool {
+    init(process: Process) {
+        self.process = process
+    }
+
+    func markLaunching() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if claimed { return false }
-        claimed = true
+        return !cancelled
+    }
+
+    func markLaunched() {
+        lock.lock()
+        launched = true
+        let shouldTerminate = cancelled
+        lock.unlock()
+        if shouldTerminate, process.isRunning {
+            process.terminate()
+        }
+    }
+
+    func cancelOrTerminate() {
+        lock.lock()
+        cancelled = true
+        let shouldTerminate = launched
+        lock.unlock()
+        if shouldTerminate, process.isRunning {
+            process.terminate()
+        }
+    }
+
+    func claimResume() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if resumed { return false }
+        resumed = true
         return true
     }
 }

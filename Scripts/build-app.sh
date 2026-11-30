@@ -8,8 +8,9 @@ DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 EXTRA_FLAGS=()
 if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
-    # shellcheck disable=SC2206
-    EXTRA_FLAGS=(${SWIFT_BUILD_FLAGS})
+    set -f
+    read -ra EXTRA_FLAGS <<< "${SWIFT_BUILD_FLAGS}"
+    set +f
 fi
 
 echo "Building ${APP_NAME} (${BUILD_CONFIG})..."
@@ -32,8 +33,8 @@ cp "${BIN_PATH}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 cp "${ROOT_DIR}/Resources/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 printf "APPL????" > "${APP_BUNDLE}/Contents/PkgInfo"
 
-echo "Ad-hoc signing ${APP_BUNDLE}..."
-codesign --force --deep --sign - "${APP_BUNDLE}"
+echo "Ad-hoc signing ${APP_BUNDLE} with Hardened Runtime..."
+codesign --force --options runtime --sign - "${APP_BUNDLE}"
 
 echo "Built: ${APP_BUNDLE}"
 echo "Run with: open \"${APP_BUNDLE}\""

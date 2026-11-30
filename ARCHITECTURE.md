@@ -142,7 +142,13 @@ Raw ICMP sockets on macOS require root privileges, and unprivileged `SOCK_DGRAM`
 - UI state uses the standard `Observation` framework (`@Observable` + `@Bindable`) instead of SwiftUI `@State` macro overloads, ensuring clean compilation with standalone macOS Command Line Tools as well as full Xcode.
 
 ### `.app` Bundle Packaging (`Scripts/build-app.sh`)
-Running a raw SwiftPM executable does not register a bundle identifier (`CFBundleIdentifier`) or `Info.plist`, which prevents `LSUIElement` (Dock hiding), `CLLocationManager` consent prompts, and `SMAppService` Launch at Login from working. `Scripts/build-app.sh` wraps the release binary into a signed `dist/SysInfoWiFi.app` bundle with `Resources/Info.plist`.
+Running a raw SwiftPM executable does not register a bundle identifier (`CFBundleIdentifier`) or `Info.plist`, which prevents `LSUIElement` (Dock hiding), `CLLocationManager` consent prompts, and `SMAppService` Launch at Login from working. `Scripts/build-app.sh` wraps the release binary into a `dist/SysInfoWiFi.app` bundle signed with **Hardened Runtime** (`codesign --force --options runtime --sign -`) to block `DYLD_INSERT_LIBRARIES` injection and debugger attachment.
+
+### Security & Privacy Hardening
+- **Subprocess Isolation (`PingMonitor`)**: Validates hosts strictly as IPv4 (`inet_pton`) or RFC-1123 hostnames, passes `--` before the trimmed host argument, clears `process.environment = [:]`, caps stdout reads to 8 KB, closes both pipe ends cleanly, and enforces a hard wall-clock watchdog timer against stalled DNS lookups.
+- **Input Sanitization & Buffering**: Strips control characters, newlines, and Unicode bidirectional override scalars (`U+202E`, etc.) from untrusted SSID/BSSID values; validates DHCP gateway addresses with `inet_pton(AF_INET)`; buffers Settings ping host edits until explicit submission so typing never leaks keystrokes over DNS.
+- **Minimal Privilege & Clipboard Hygiene**: Configures `CLLocationManager` with `kCLLocationAccuracyThreeKilometers` (never requesting precise GPS), redacts middle BSSID octets in clipboard diagnostics (`a4:2b:8c:xx:xx:11`), and tags pasteboard entries with `org.nspasteboard.TransientType`.
+- **Safe Memory & Event Debouncing**: Reads `sockaddr_in` via `UnsafeRawPointer.loadUnaligned(as:)` and debounces `NWPathMonitor` updates by 300ms to prevent event storms during network flaps.
 
 ---
 

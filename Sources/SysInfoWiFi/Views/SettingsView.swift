@@ -3,6 +3,7 @@ import SysInfoWiFiCore
 
 struct SettingsView: View {
     @Bindable var state: AppState
+    @Bindable var uiState: PopoverUIState
     let onDone: () -> Void
 
     private let pingPresets = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
@@ -14,9 +15,12 @@ struct SettingsView: View {
                 Text("Settings")
                     .font(.headline)
                 Spacer()
-                Button("Done", action: onDone)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                Button("Done") {
+                    commitPingHostIfChanged()
+                    onDone()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -62,14 +66,30 @@ struct SettingsView: View {
                             Text("Host")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            TextField("1.1.1.1", text: $state.pingHost)
+                            TextField("1.1.1.1", text: $uiState.draftPingHost)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.caption, design: .monospaced))
+                                .onSubmit {
+                                    commitPingHost()
+                                }
+                            Button("Apply") {
+                                commitPingHost()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        if let error = uiState.pingHostError {
+                            Text(error)
+                                .font(.caption2)
+                                .foregroundStyle(.red)
                         }
 
                         HStack(spacing: 6) {
                             ForEach(pingPresets, id: \.self) { preset in
                                 Button(preset) {
+                                    uiState.draftPingHost = preset
+                                    uiState.pingHostError = nil
                                     state.pingHost = preset
                                 }
                                 .buttonStyle(.bordered)
@@ -129,6 +149,25 @@ struct SettingsView: View {
             }
             .padding(14)
         }
+    }
+
+    private func commitPingHost() {
+        let trimmed = uiState.draftPingHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard PingMonitor.isValidHost(trimmed) else {
+            uiState.pingHostError = "Enter a valid IPv4 address or hostname (e.g. 1.1.1.1)."
+            return
+        }
+        uiState.pingHostError = nil
+        uiState.draftPingHost = trimmed
+        state.pingHost = trimmed
+    }
+
+    private func commitPingHostIfChanged() {
+        let trimmed = uiState.draftPingHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != state.pingHost && PingMonitor.isValidHost(trimmed) {
+            state.pingHost = trimmed
+        }
+        uiState.pingHostError = nil
     }
 
     private var locationBadgeText: String {

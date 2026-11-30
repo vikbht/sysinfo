@@ -155,5 +155,60 @@ struct SysInfoWiFiCoreTests {
 
         let unredactedReport = snapshot.diagnosticsReport(redactSensitive: false)
         #expect(unredactedReport.contains("a4:2b:8c:19:f0:11"))
+
+        let speed = SpeedTestResult(downloadMbps: 342.4, uploadMbps: 118.2, downloadRPM: 1240, uploadRPM: 1105)
+        let withSpeed = snapshot.diagnosticsReport(speedTest: speed)
+        #expect(withSpeed.contains("342 Mbps"))
+        #expect(withSpeed.contains("118 Mbps"))
+        #expect(withSpeed.contains("1105 RPM (High)"))
+    }
+
+    @Test("SpeedTestMonitor parses macOS networkQuality JSON payloads and rejects malformed input")
+    func speedTestParsing() throws {
+        // Modern macOS payload with separate dl_responsiveness / ul_responsiveness
+        let modernJSON = Data("""
+        {
+          "dl_throughput": 425500000,
+          "ul_throughput": 94200000,
+          "dl_responsiveness": 1180.4,
+          "ul_responsiveness": 920.2,
+          "base_rtt": 9.8,
+          "interface_name": "en0"
+        }
+        """.utf8)
+
+        let modern = try SpeedTestMonitor.parseOutput(modernJSON)
+        #expect(abs(modern.downloadMbps - 425.5) < 0.01)
+        #expect(abs(modern.uploadMbps - 94.2) < 0.01)
+        #expect(modern.downloadRPM == 1180)
+        #expect(modern.uploadRPM == 920)
+        #expect(modern.overallRPM == 920)
+        #expect(modern.responsivenessRating == "Medium")
+        #expect(modern.interfaceName == "en0")
+
+        // Legacy macOS payload with single responsiveness field
+        let legacyJSON = Data("""
+        {
+          "dl_throughput": 85200000,
+          "ul_throughput": 22100000,
+          "responsiveness": 1450
+        }
+        """.utf8)
+
+        let legacy = try SpeedTestMonitor.parseOutput(legacyJSON)
+        #expect(SpeedTestResult.formatMbps(legacy.downloadMbps) == "85.2 Mbps")
+        #expect(legacy.overallRPM == 1450)
+        #expect(legacy.responsivenessRating == "High")
+
+        // Low RPM rating & invalid JSON rejection
+        let low = SpeedTestResult(downloadMbps: 12, uploadMbps: 4, overallRPM: 180)
+        #expect(low.responsivenessRating == "Low")
+
+        #expect(throws: SpeedTestError.invalidOutput) {
+            try SpeedTestMonitor.parseOutput(Data("not json".utf8))
+        }
+        #expect(throws: SpeedTestError.invalidOutput) {
+            try SpeedTestMonitor.parseOutput(Data("{}".utf8))
+        }
     }
 }

@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Universal macOS Release
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal SysInfoWiFi.app (arm64 + x86_64)
+        run: |
+          ./Scripts/build-app.sh release --universal
+          lipo -info dist/SysInfoWiFi.app/Contents/MacOS/SysInfoWiFi
+          codesign --verify --strict --verbose=2 dist/SysInfoWiFi.app
+
+      - name: Package zip archive and SHA-256 checksum
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          ARCHIVE="SysInfoWiFi-${TAG}-macos-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/SysInfoWiFi.app "dist/${ARCHIVE}"
+          (cd dist && shasum -a 256 "${ARCHIVE}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          echo "ARCHIVE=dist/${ARCHIVE}" >> "${GITHUB_ENV}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          gh release create "${TAG}" \
+            "${ARCHIVE}" \
+            dist/SHA256SUMS.txt \
+            --title "SysInfo Wi-Fi ${TAG}" \
+            --generate-notes

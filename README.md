@@ -12,7 +12,7 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
   - `Icon + Signal (RSSI)` *(default, e.g. `-52 dBm`)*
   - `Icon + Link Speed` *(e.g. `866 Mbps`)*
   - `Icon + SNR` *(e.g. `SNR 38 dB`)*
-  - `Live ↓/↑ Speed` *(e.g. `↓12.5M ↑450K`)*
+  - `Live ↓/↑ Speed` *(compact stacked two-line template readout: `↓12.5M` over `↑450K`)*
   - `Icon + Internet Ping` *(e.g. `14 ms`)*
   - `Icon Only` *(dynamic 3-arc signal strength SF Symbol)*
 - **RF & PHY Diagnostics**
@@ -20,6 +20,7 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
   - Negotiated **Tx Link Speed** (Mbps), **Wi-Fi generation** (`Wi-Fi 4` through `Wi-Fi 7`), frequency band (`2.4 / 5 / 6 GHz`), channel number, channel width (`20 / 40 / 80 / 160 / 320 MHz`), and security mode (`WPA3 Personal`, `WPA2 Enterprise`, etc.)
 - **Live Throughput** — Real-time download (`↓`) and upload (`↑`) byte rates sampled directly from the active Wi-Fi interface counters (`en0`)
 - **Gateway & Internet Ping Latency** — Concurrent, non-blocking ICMP round-trip latency monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or any custom host)
+- **On-Demand Speed & Bufferbloat Test** — One-click native `/usr/bin/networkQuality -c` test reporting download/upload Mbps and Apple RPM responsiveness (`High / Medium / Low`)
 - **60-Second Live Sparkline** — Dual-series Signal vs. Noise canvas chart to spot interference spikes and dropouts at a glance
 - **Network Details & One-Click Diagnostics** — Local IPv4, Router IP, interface name, BSSID, and a `Copy Diagnostics` button for troubleshooting
 - **Power-Aware & Native** — Automatically pauses polling on system sleep (`NSWorkspace.willSleepNotification`), refreshes immediately on network changes (`NWPathMonitor`), and supports **Launch at Login** (`SMAppService`)

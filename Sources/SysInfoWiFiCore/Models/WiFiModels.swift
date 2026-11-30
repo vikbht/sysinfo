@@ -229,6 +229,75 @@ public struct SignalHistoryPoint: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct SpeedTestResult: Sendable, Equatable {
+    public let downloadMbps: Double
+    public let uploadMbps: Double
+    public let downloadRPM: Int?
+    public let uploadRPM: Int?
+    public let overallRPM: Int?
+    public let baseRttMs: Double?
+    public let interfaceName: String?
+    public let completedAt: Date
+
+    public init(
+        downloadMbps: Double,
+        uploadMbps: Double,
+        downloadRPM: Int? = nil,
+        uploadRPM: Int? = nil,
+        overallRPM: Int? = nil,
+        baseRttMs: Double? = nil,
+        interfaceName: String? = nil,
+        completedAt: Date = Date()
+    ) {
+        self.downloadMbps = max(0, downloadMbps)
+        self.uploadMbps = max(0, uploadMbps)
+        self.downloadRPM = downloadRPM
+        self.uploadRPM = uploadRPM
+        if let overallRPM {
+            self.overallRPM = overallRPM
+        } else if let dl = downloadRPM, let ul = uploadRPM {
+            self.overallRPM = min(dl, ul)
+        } else {
+            self.overallRPM = downloadRPM ?? uploadRPM
+        }
+        self.baseRttMs = baseRttMs
+        self.interfaceName = interfaceName
+        self.completedAt = completedAt
+    }
+
+    /// Apple's RPM (Round-trips Per Minute) responsiveness rating scale.
+    public var responsivenessRating: String {
+        guard let rpm = overallRPM else { return "—" }
+        if rpm >= 1000 { return "High" }
+        if rpm >= 300 { return "Medium" }
+        return "Low"
+    }
+
+    public static func formatMbps(_ mbps: Double) -> String {
+        if mbps >= 100 {
+            return String(format: "%.0f Mbps", mbps.rounded())
+        }
+        return String(format: "%.1f Mbps", mbps)
+    }
+}
+
+public enum SpeedTestState: Sendable, Equatable {
+    case idle
+    case running(startedAt: Date)
+    case completed(SpeedTestResult)
+    case failed(String)
+
+    public var isRunning: Bool {
+        if case .running = self { return true }
+        return false
+    }
+
+    public var result: SpeedTestResult? {
+        if case let .completed(res) = self { return res }
+        return nil
+    }
+}
+
 public struct WiFiSnapshot: Sendable, Equatable {
     public let interfaceName: String
     public let isPowerOn: Bool
@@ -376,7 +445,7 @@ public struct WiFiSnapshot: Sendable, Equatable {
         }
     }
 
-    public func diagnosticsReport(redactSensitive: Bool = true) -> String {
+    public func diagnosticsReport(redactSensitive: Bool = true, speedTest: SpeedTestResult? = nil) -> String {
         let formatter = ISO8601DateFormatter()
         let safeSSID = TextSanitizer.sanitizeNetworkIdentifier(ssid) ?? "<Redacted / Unavailable>"
         let safeBSSID: String
@@ -386,7 +455,7 @@ public struct WiFiSnapshot: Sendable, Equatable {
             safeBSSID = TextSanitizer.sanitizeNetworkIdentifier(bssid, maxLength: 32) ?? "<Redacted / Unavailable>"
         }
 
-        let lines: [String] = [
+        var lines: [String] = [
             "SysInfo Wi-Fi Diagnostics (\(formatter.string(from: timestamp)))",
             "----------------------------------------",
             "Status:       \(isConnected ? "Connected (\(quality.label), \(qualityScore)%)" : (isPowerOn ? "Disconnected" : "Wi-Fi Off"))",
@@ -404,6 +473,12 @@ public struct WiFiSnapshot: Sendable, Equatable {
             "Local IP:     \(localIPv4 ?? "—")",
             "Router IP:    \(gatewayIPv4 ?? "—")"
         ]
+
+        if let speedTest {
+            let rpmStr = speedTest.overallRPM.map { "\($0) RPM (\(speedTest.responsivenessRating))" } ?? "—"
+            lines.append("Speed Test:   ↓ \(SpeedTestResult.formatMbps(speedTest.downloadMbps)) / ↑ \(SpeedTestResult.formatMbps(speedTest.uploadMbps)) · \(rpmStr)")
+        }
+
         return lines.joined(separator: "\n")
     }
 }

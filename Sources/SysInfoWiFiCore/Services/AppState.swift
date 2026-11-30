@@ -12,6 +12,7 @@ public final class AppState {
     public private(set) var locationState: LocationAuthorizationState
     public private(set) var isSleeping = false
     public private(set) var isPinging = false
+    public private(set) var speedTestState: SpeedTestState = .idle
     public private(set) var lastDiagnosticsCopiedAt: Date?
 
     public var menuBarMode: MenuBarDisplayMode {
@@ -68,6 +69,7 @@ public final class AppState {
     private let throughputMonitor = ThroughputMonitor()
     private let networkInfoProvider = NetworkInfoProvider()
     private let pingMonitor = PingMonitor()
+    private let speedTestMonitor = SpeedTestMonitor()
     private let locationManager = LocationAuthManager()
     private let defaults: UserDefaults
 
@@ -76,6 +78,7 @@ public final class AppState {
     private var lastPingTimestamp: Date = .distantPast
     private var pollingTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var speedTestTask: Task<Void, Never>?
     private var pathDebounceTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
     private var sleepObserver: NSObjectProtocol?
@@ -132,6 +135,8 @@ public final class AppState {
         pollingTask = nil
         pingTask?.cancel()
         pingTask = nil
+        speedTestTask?.cancel()
+        speedTestTask = nil
         pathDebounceTask?.cancel()
         pathDebounceTask = nil
         pathMonitor?.cancel()
@@ -160,13 +165,42 @@ public final class AppState {
     }
 
     public func copyDiagnosticsToClipboard() {
-        let report = snapshot.diagnosticsReport(redactSensitive: true)
+        let report = snapshot.diagnosticsReport(redactSensitive: true, speedTest: speedTestState.result)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(report, forType: .string)
         // Signal clipboard history managers not to retain network identifiers
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         lastDiagnosticsCopiedAt = Date()
+    }
+
+    public func startSpeedTest() {
+        guard snapshot.isConnected, !speedTestState.isRunning else { return }
+        speedTestState = .running(startedAt: Date())
+        speedTestTask?.cancel()
+        speedTestTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.speedTestMonitor.runTest(maxRuntimeSeconds: 15)
+                guard !Task.isCancelled else { return }
+                self.speedTestState = .completed(result)
+            } catch SpeedTestError.cancelled {
+                if self.speedTestState.isRunning {
+                    self.speedTestState = .idle
+                }
+            } catch {
+                self.speedTestState = .failed(error.localizedDescription)
+            }
+            self.speedTestTask = nil
+        }
+    }
+
+    public func cancelSpeedTest() {
+        speedTestTask?.cancel()
+        speedTestTask = nil
+        if speedTestState.isRunning {
+            speedTestState = .idle
+        }
     }
 
     private func restartPollingLoop() {
@@ -320,6 +354,7 @@ public final class AppState {
                 self.pingTask?.cancel()
                 self.pingTask = nil
                 self.isPinging = false
+                self.cancelSpeedTest()
             }
         }
 

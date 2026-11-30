@@ -21,7 +21,7 @@ Focused on deeper latency diagnostics, native speed testing, multi-mode charting
 | Issue | Feature | Area | Status |
 | --- | --- | --- | --- |
 | [#1](https://github.com/vikbht/sysinfo/issues/1) | **Ping Jitter & Packet Loss %** — Rolling 30-sample window for Gateway and Internet pings showing avg RTT, jitter (±ms), and loss % | `telemetry` | Planned |
-| [#2](https://github.com/vikbht/sysinfo/issues/2) | **On-Demand Speed & Bufferbloat Test (`networkQuality`)** — Native `/usr/bin/networkQuality -c` integration measuring Mbps and Apple RPM responsiveness | `telemetry` | Planned |
+| [#2](https://github.com/vikbht/sysinfo/issues/2) | **On-Demand Speed & Bufferbloat Test (`networkQuality`)** — Native `/usr/bin/networkQuality -c` integration measuring Mbps and Apple RPM responsiveness | `telemetry` | **Shipped** |
 | [#3](https://github.com/vikbht/sysinfo/issues/3) | **Switchable 60s Sparkline Modes** — Pill tabs to switch chart between Signal/Noise, Throughput (↓/↑), and Ping Latency | `telemetry`, `ux` | Planned |
 | [#4](https://github.com/vikbht/sysinfo/issues/4) | **64-Bit Throughput Counters (`NET_RT_IFLIST2`)** — Upgrade from 32-bit `if_data` to `if_data64` via `sysctl` to eliminate 4 GB wrap-around dips | `telemetry` | Planned |
 
@@ -44,6 +44,6 @@ Focused on native visual polish and automated builds/releases.
 
 | Issue | Feature | Area | Status |
 | --- | --- | --- | --- |
-| [#9](https://github.com/vikbht/sysinfo/issues/9) | **Custom Native macOS App Icon (`.icns`)** — Multi-resolution squircle icon for `/Applications`, Spotlight, and Login Items | `ux` | Planned |
-| [#10](https://github.com/vikbht/sysinfo/issues/10) | **Compact Stacked Dual-Line Throughput Label** — Two-row `↓` over `↑` menu bar readout using half the horizontal toolbar width | `ux` | Planned |
-| [#11](https://github.com/vikbht/sysinfo/issues/11) | **GitHub Actions CI & Universal Release Pipeline** — Automated PR testing and Universal (`arm64` + `x86_64`) tagged releases | `distribution` | Planned |
+| [#9](https://github.com/vikbht/sysinfo/issues/9) | **Custom Native macOS App Icon (`.icns`)** — Multi-resolution squircle icon for `/Applications`, Spotlight, and Login Items | `ux` | **Shipped** |
+| [#10](https://github.com/vikbht/sysinfo/issues/10) | **Compact Stacked Dual-Line Throughput Label** — Two-row `↓` over `↑` menu bar readout using half the horizontal toolbar width | `ux` | **Shipped** |
+| [#11](https://github.com/vikbht/sysinfo/issues/11) | **GitHub Actions CI & Universal Release Pipeline** — Automated PR testing and Universal (`arm64` + `x86_64`) tagged releases | `distribution` | **Shipped** |

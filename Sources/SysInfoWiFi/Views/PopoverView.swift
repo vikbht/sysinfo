@@ -40,6 +40,8 @@ struct PopoverView: View {
                 latencySection
             }
             Divider()
+            speedTestSection
+            Divider()
             SignalSparklineView(history: state.history, isConnected: state.snapshot.isConnected)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -255,6 +257,110 @@ struct PopoverView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - On-Demand Speed & Bufferbloat Test (networkQuality)
+
+    private var speedTestSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label("Speed Test", systemImage: "speedometer")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                switch state.speedTestState {
+                case .idle:
+                    Button("Run") {
+                        state.startSpeedTest()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!state.snapshot.isConnected)
+
+                case .running:
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("Testing…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("Stop") {
+                            state.cancelSpeedTest()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                case .completed:
+                    Button("Re-run") {
+                        state.startSpeedTest()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!state.snapshot.isConnected)
+
+                case .failed:
+                    Button("Retry") {
+                        state.startSpeedTest()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!state.snapshot.isConnected)
+                }
+            }
+
+            switch state.speedTestState {
+            case .completed(let result):
+                HStack(spacing: 0) {
+                    speedStat(label: "Download", value: SpeedTestResult.formatMbps(result.downloadMbps), color: .blue)
+                    Divider().frame(height: 26)
+                    speedStat(label: "Upload", value: SpeedTestResult.formatMbps(result.uploadMbps), color: .orange)
+                    Divider().frame(height: 26)
+                    speedStat(
+                        label: "RPM (\(result.responsivenessRating))",
+                        value: result.overallRPM.map { "\($0)" } ?? "—",
+                        color: rpmColor(result.overallRPM)
+                    )
+                }
+                .padding(.top, 2)
+
+            case .failed(let message):
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+
+            case .idle, .running:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private func speedStat(label: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+    }
+
+    private func rpmColor(_ rpm: Int?) -> Color {
+        guard let rpm else { return .secondary }
+        if rpm >= 1000 { return .green }
+        if rpm >= 300 { return .orange }
+        return .red
     }
 
     // MARK: - Network Details

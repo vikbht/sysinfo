@@ -8,6 +8,8 @@
     <string>SysInfo Wi-Fi</string>
     <key>CFBundleExecutable</key>
     <string>SysInfoWiFi</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.sysinfo.wifi</string>
     <key>CFBundleInfoDictionaryVersion</key>

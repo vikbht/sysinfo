@@ -1,0 +1,142 @@
+import SwiftUI
+import SysInfoWiFiCore
+
+struct SettingsView: View {
+    @Bindable var state: AppState
+    let onDone: () -> Void
+
+    private let pingPresets = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack {
+                Text("Settings")
+                    .font(.headline)
+                Spacer()
+                Button("Done", action: onDone)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 14) {
+                // Menu Bar Style
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Menu Bar Display")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Picker("Menu Bar Display", selection: $state.menuBarMode) {
+                        ForEach(MenuBarDisplayMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+
+                // Refresh Interval
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Refresh Interval")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Picker("Refresh Interval", selection: $state.pollInterval) {
+                        Text("1s").tag(1.0)
+                        Text("2s").tag(2.0)
+                        Text("5s").tag(5.0)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+
+                // Latency Monitoring
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Gateway & Internet Ping", isOn: $state.pingEnabled)
+                        .font(.callout)
+
+                    if state.pingEnabled {
+                        HStack(spacing: 6) {
+                            Text("Host")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("1.1.1.1", text: $state.pingHost)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.caption, design: .monospaced))
+                        }
+
+                        HStack(spacing: 6) {
+                            ForEach(pingPresets, id: \.self) { preset in
+                                Button(preset) {
+                                    state.pingHost = preset
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                // Location Permission for SSID / BSSID
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("SSID / BSSID Access")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(locationBadgeText)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(state.locationState.isAuthorized ? .green : .orange)
+                    }
+
+                    if !state.locationState.isAuthorized {
+                        Text("macOS requires Location Services to read Wi-Fi SSID and BSSID.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Button("Request Permission") {
+                                state.requestLocationPermission()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button("Open System Settings") {
+                                state.openLocationSettings()
+                            }
+                            .buttonStyle(.link)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                Divider()
+
+                // Launch at Login
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("Launch at Login", isOn: $state.launchAtLogin)
+                        .font(.callout)
+                        .disabled(!state.isRunningFromAppBundle)
+                    if !state.isRunningFromAppBundle {
+                        Text("Run the built SysInfoWiFi.app bundle to enable Launch at Login.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private var locationBadgeText: String {
+        switch state.locationState {
+        case .authorized: return "Granted"
+        case .notDetermined: return "Not Requested"
+        case .denied: return "Denied"
+        case .restricted: return "Restricted"
+        }
+    }
+}

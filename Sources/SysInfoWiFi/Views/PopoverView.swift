@@ -1,0 +1,360 @@
+import AppKit
+import Observation
+import SwiftUI
+import SysInfoWiFiCore
+
+@MainActor
+@Observable
+final class PopoverUIState {
+    var showingSettings = false
+    var copiedFeedback = false
+}
+
+struct PopoverView: View {
+    @Bindable var state: AppState
+    @Bindable var uiState: PopoverUIState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if uiState.showingSettings {
+                SettingsView(state: state) {
+                    uiState.showingSettings = false
+                }
+            } else {
+                dashboardView
+            }
+        }
+        .frame(width: 344)
+        .background(.regularMaterial)
+    }
+
+    private var dashboardView: some View {
+        VStack(spacing: 0) {
+            headerSection
+            Divider()
+            metricsGridSection
+            if state.pingEnabled {
+                Divider()
+                latencySection
+            }
+            Divider()
+            SignalSparklineView(history: state.history, isConnected: state.snapshot.isConnected)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            Divider()
+            networkDetailsSection
+            Divider()
+            footerSection
+        }
+    }
+
+    // MARK: - Header
+
+    private var headerSection: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(qualityColor(state.snapshot.quality))
+                        .frame(width: 8, height: 8)
+
+                    ssidTitleView
+
+                    if let phy = state.snapshot.phyMode, state.snapshot.isConnected {
+                        Text(phy)
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+
+                Text(state.snapshot.channelSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(state.snapshot.isConnected ? "\(state.snapshot.qualityScore)%" : "—")
+                    .font(.system(.callout, design: .default).weight(.semibold).monospacedDigit())
+                Text(state.snapshot.quality.label)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(qualityColor(state.snapshot.quality))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private var ssidTitleView: some View {
+        if !state.snapshot.isConnected {
+            Text(state.snapshot.isPowerOn ? "Not Connected" : "Wi-Fi Off")
+                .font(.headline)
+                .lineLimit(1)
+        } else if let ssid = state.snapshot.ssid, !ssid.isEmpty {
+            Text(ssid)
+                .font(.headline)
+                .lineLimit(1)
+        } else {
+            HStack(spacing: 5) {
+                Text("SSID Hidden")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Button("Unlock") {
+                    state.requestLocationPermission()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Grant Location Services permission so macOS allows reading the Wi-Fi SSID and BSSID.")
+            }
+        }
+    }
+
+    // MARK: - Core RF & Speed Metrics
+
+    private var metricsGridSection: some View {
+        let s = state.snapshot
+        return Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                metricCell(
+                    title: "Signal (RSSI)",
+                    badge: s.quality.signalTag,
+                    badgeColor: qualityColor(s.quality),
+                    value: s.rssi.map { "\($0) dBm" } ?? "—"
+                )
+                Divider()
+                metricCell(
+                    title: "Noise Floor",
+                    badge: s.snr.map { "SNR \($0) dB" } ?? "SNR —",
+                    badgeColor: .secondary,
+                    value: s.noise.map { "\($0) dBm" } ?? "—"
+                )
+            }
+            Divider()
+            GridRow {
+                metricCell(
+                    title: "Link Speed (Tx)",
+                    badge: s.channelWidth ?? "",
+                    badgeColor: .secondary,
+                    value: s.transmitRateMbps.map { "\(Int($0.rounded())) Mbps" } ?? "—"
+                )
+                Divider()
+                throughputCell(snapshot: s)
+            }
+        }
+    }
+
+    private func metricCell(title: String, badge: String, badgeColor: Color, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if !badge.isEmpty {
+                    Text(badge)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(badgeColor)
+                }
+            }
+            Text(value)
+                .font(.system(.title3, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func throughputCell(snapshot: WiFiSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Live Throughput")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if snapshot.isConnected {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text("↓")
+                            .foregroundStyle(.blue)
+                        Text(ByteRateFormatter.formatDetailed(snapshot.throughput.downloadBytesPerSec))
+                    }
+                    HStack(spacing: 4) {
+                        Text("↑")
+                            .foregroundStyle(.orange)
+                        Text(ByteRateFormatter.formatDetailed(snapshot.throughput.uploadBytesPerSec))
+                    }
+                }
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+            } else {
+                Text("—")
+                    .font(.system(.title3, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Gateway & Internet Ping Latency
+
+    private var latencySection: some View {
+        let lat = state.snapshot.latency
+        return HStack(spacing: 0) {
+            latencyTile(
+                title: "Gateway Ping",
+                host: lat.gatewayHost ?? state.snapshot.gatewayIPv4 ?? "—",
+                ms: lat.gatewayMs,
+                goodThreshold: 15,
+                warnThreshold: 50
+            )
+            Divider()
+                .frame(height: 44)
+            latencyTile(
+                title: "Internet Ping",
+                host: lat.internetHost,
+                ms: lat.internetMs,
+                goodThreshold: 40,
+                warnThreshold: 100
+            )
+        }
+    }
+
+    private func latencyTile(
+        title: String,
+        host: String,
+        ms: Double?,
+        goodThreshold: Double,
+        warnThreshold: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(latencyColor(ms, good: goodThreshold, warn: warnThreshold))
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(LatencySnapshot.formatMs(ms))
+                    .font(.system(.callout, design: .monospaced).weight(.semibold))
+            }
+            Text(host)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Network Details
+
+    private var networkDetailsSection: some View {
+        let s = state.snapshot
+        return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+            GridRow {
+                detailItem(label: "Local IP", value: s.localIPv4 ?? "—")
+                detailItem(label: "Router", value: s.gatewayIPv4 ?? "—")
+            }
+            GridRow {
+                detailItem(label: "Interface", value: s.interfaceName)
+                detailItem(label: "BSSID", value: s.bssid ?? (s.isConnected ? "Hidden" : "—"))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func detailItem(label: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Footer
+
+    private var footerSection: some View {
+        HStack(spacing: 10) {
+            Button {
+                state.copyDiagnosticsToClipboard()
+                uiState.copiedFeedback = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.4))
+                    uiState.copiedFeedback = false
+                }
+            } label: {
+                Label(uiState.copiedFeedback ? "Copied" : "Copy Diagnostics", systemImage: uiState.copiedFeedback ? "checkmark" : "doc.on.doc")
+                    .font(.caption)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(uiState.copiedFeedback ? .green : .secondary)
+
+            Spacer()
+
+            Button {
+                state.refreshNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.caption)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Refresh now")
+
+            Button {
+                uiState.showingSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.caption)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Settings")
+
+            Button("Quit") {
+                NSApplication.shared.terminate(nil)
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    // MARK: - Helpers
+
+    private func qualityColor(_ quality: SignalQuality) -> Color {
+        switch quality {
+        case .excellent: return .green
+        case .good: return .mint
+        case .fair: return .orange
+        case .weak: return .red
+        case .offline: return .secondary
+        }
+    }
+
+    private func latencyColor(_ ms: Double?, good: Double, warn: Double) -> Color {
+        guard let ms else { return .secondary.opacity(0.5) }
+        if ms <= good { return .green }
+        if ms <= warn { return .orange }
+        return .red
+    }
+}

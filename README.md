@@ -112,3 +112,5 @@ sysinfo/
 ```
 
 For an in-depth technical overview of data flow, concurrency, macOS API choices, and design trade-offs, see [ARCHITECTURE.md](./ARCHITECTURE.md).
+
+For planned features and release milestones, see [ROADMAP.md](./ROADMAP.md) or browse [GitHub Milestones](https://github.com/vikbht/sysinfo/milestones).

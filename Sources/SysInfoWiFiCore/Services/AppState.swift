@@ -35,6 +35,7 @@ public final class AppState {
                 pingTask?.cancel()
                 pingTask = nil
                 isPinging = false
+                pingHistory.reset()
                 latestLatency = .empty(internetHost: pingHost)
                 refreshRFAndNetwork()
             } else {
@@ -48,6 +49,10 @@ public final class AppState {
             let sanitized = pingHost.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolved = PingMonitor.isValidHost(sanitized) ? sanitized : "1.1.1.1"
             defaults.set(resolved, forKey: Keys.pingHost)
+            if sanitized != oldValue {
+                pingHistory.reset()
+                latestLatency = .empty(internetHost: resolved)
+            }
             if pingEnabled && PingMonitor.isValidHost(sanitized) {
                 triggerPingIfNeeded(force: true)
             }
@@ -74,6 +79,8 @@ public final class AppState {
     private let defaults: UserDefaults
 
     private let maxHistoryPoints = 60
+    private var pingHistory = PingHistoryTracker(maxSamples: 30)
+    private var lastGatewayHost: String?
     private var latestLatency: LatencySnapshot
     private var lastPingTimestamp: Date = .distantPast
     private var pollingTask: Task<Void, Never>?
@@ -238,6 +245,13 @@ public final class AppState {
 
         if !raw.isConnected {
             throughputMonitor.reset()
+            pingHistory.reset()
+            lastGatewayHost = nil
+            latestLatency = .empty(internetHost: effectivePingHost)
+        } else if addresses.gatewayIPv4 != lastGatewayHost {
+            // Reset rolling ping baseline/loss when switching to a different router/network
+            lastGatewayHost = addresses.gatewayIPv4
+            pingHistory.reset()
             latestLatency = .empty(internetHost: effectivePingHost)
         }
 
@@ -302,9 +316,16 @@ public final class AppState {
 
         pingTask = Task { [weak self] in
             guard let self else { return }
-            let result = await self.pingMonitor.measure(gatewayHost: gateway, internetHost: internet)
+            let rawResult = await self.pingMonitor.measure(gatewayHost: gateway, internetHost: internet)
             guard !Task.isCancelled else { return }
-            self.latestLatency = result
+            let enriched = self.pingHistory.record(
+                gatewayHost: rawResult.gatewayHost,
+                gatewayMs: rawResult.gatewayMs,
+                internetHost: rawResult.internetHost,
+                internetMs: rawResult.internetMs,
+                timestamp: rawResult.lastUpdated ?? Date()
+            )
+            self.latestLatency = enriched
             self.isPinging = false
             self.pingTask = nil
             // Update snapshot latency without perturbing throughput sample window
@@ -328,7 +349,7 @@ public final class AppState {
                     localIPv4: s.localIPv4,
                     gatewayIPv4: s.gatewayIPv4,
                     throughput: s.throughput,
-                    latency: result,
+                    latency: enriched,
                     timestamp: s.timestamp
                 )
             }

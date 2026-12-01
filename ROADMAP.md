@@ -20,7 +20,7 @@ Focused on deeper latency diagnostics, native speed testing, multi-mode charting
 
 | Issue | Feature | Area | Status |
 | --- | --- | --- | --- |
-| [#1](https://github.com/vikbht/sysinfo/issues/1) | **Ping Jitter & Packet Loss %** — Rolling 30-sample window for Gateway and Internet pings showing avg RTT, jitter (±ms), and loss % | `telemetry` | Planned |
+| [#1](https://github.com/vikbht/sysinfo/issues/1) | **Ping Jitter & Packet Loss %** — Rolling 30-sample window for Gateway and Internet pings showing avg RTT, jitter (±ms), loss %, and root-cause degradation alerts | `telemetry` | **Shipped** |
 | [#2](https://github.com/vikbht/sysinfo/issues/2) | **On-Demand Speed & Bufferbloat Test (`networkQuality`)** — Native `/usr/bin/networkQuality -c` integration measuring Mbps and Apple RPM responsiveness | `telemetry` | **Shipped** |
 | [#3](https://github.com/vikbht/sysinfo/issues/3) | **Switchable 60s Sparkline Modes** — Pill tabs to switch chart between Signal/Noise, Throughput (↓/↑), and Ping Latency | `telemetry`, `ux` | Planned |
 | [#4](https://github.com/vikbht/sysinfo/issues/4) | **64-Bit Throughput Counters (`NET_RT_IFLIST2`)** — Upgrade from 32-bit `if_data` to `if_data64` via `sysctl` to eliminate 4 GB wrap-around dips | `telemetry` | Planned |

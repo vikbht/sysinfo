@@ -211,4 +211,64 @@ struct SysInfoWiFiCoreTests {
             try SpeedTestMonitor.parseOutput(Data("{}".utf8))
         }
     }
+
+    @Test("PingHistoryTracker computes rolling average, jitter, packet loss, and baseline spikes")
+    func pingHistoryStatsAndBaseline() {
+        var tracker = PingHistoryTracker(maxSamples: 10)
+
+        // Healthy baseline: steady ~2ms gateway, ~12ms internet
+        var snap = LatencySnapshot.empty()
+        for (gw, net) in [(2.0, 12.0), (2.2, 11.8), (1.9, 12.4), (2.1, 12.1)] {
+            snap = tracker.record(gatewayHost: "192.168.1.1", gatewayMs: gw, internetHost: "1.1.1.1", internetMs: net)
+        }
+        #expect(snap.gatewayStats.health == .healthy)
+        #expect(snap.internetStats.health == .healthy)
+        #expect(snap.health.severity == .healthy)
+        #expect(snap.gatewayStats.packetLossPercent == 0)
+        #expect((snap.gatewayStats.jitterMs ?? 99) < 0.5)
+
+        // Relative spike on gateway (from ~2ms baseline to 14ms -> >= 3x baseline & >= 12ms)
+        let spiked = tracker.record(gatewayHost: "192.168.1.1", gatewayMs: 14.0, internetHost: "1.1.1.1", internetMs: 26.0)
+        #expect(spiked.gatewayStats.health == .degraded)
+        #expect(spiked.health.category == .localWiFiLag)
+        #expect(spiked.health.severity == .warning)
+    }
+
+    @Test("PingHistoryTracker isolates local Wi-Fi lag, upstream slowdown, and outages")
+    func connectionHealthRootCauseDiagnosis() {
+        // 1. Upstream / ISP slowdown (router OK, internet degraded)
+        var upstreamTracker = PingHistoryTracker(maxSamples: 10)
+        var upstreamSnap = LatencySnapshot.empty()
+        for _ in 0..<3 {
+            upstreamSnap = upstreamTracker.record(gatewayHost: "192.168.1.1", gatewayMs: 2.1, internetHost: "1.1.1.1", internetMs: 165.0)
+        }
+        #expect(upstreamSnap.gatewayStats.health == .healthy)
+        #expect(upstreamSnap.internetStats.health == .critical)
+        #expect(upstreamSnap.health.category == .upstreamSlowdown)
+        #expect(upstreamSnap.health.severity == .critical)
+
+        // 2. No Internet Access (router OK, 2 consecutive internet timeouts)
+        var wanDownTracker = PingHistoryTracker(maxSamples: 10)
+        _ = wanDownTracker.record(gatewayHost: "192.168.1.1", gatewayMs: 2.0, internetHost: "1.1.1.1", internetMs: nil)
+        let wanDown = wanDownTracker.record(gatewayHost: "192.168.1.1", gatewayMs: 2.2, internetHost: "1.1.1.1", internetMs: nil)
+        #expect(wanDown.internetStats.packetLossPercent == 100)
+        #expect(wanDown.internetStats.consecutiveTimeouts == 2)
+        #expect(wanDown.health.category == .internetUnreachable)
+        #expect(wanDown.health.severity == .critical)
+
+        // 3. Router Unreachable (2 consecutive gateway timeouts)
+        var lanDownTracker = PingHistoryTracker(maxSamples: 10)
+        _ = lanDownTracker.record(gatewayHost: "192.168.1.1", gatewayMs: nil, internetHost: "1.1.1.1", internetMs: nil)
+        let lanDown = lanDownTracker.record(gatewayHost: "192.168.1.1", gatewayMs: nil, internetHost: "1.1.1.1", internetMs: nil)
+        #expect(lanDown.gatewayStats.packetLossPercent == 100)
+        #expect(lanDown.health.category == .routerUnreachable)
+        #expect(lanDown.health.severity == .critical)
+
+        // 4. Local Wi-Fi / Router Lag (both hops degraded)
+        var wifiLagTracker = PingHistoryTracker(maxSamples: 10)
+        _ = wifiLagTracker.record(gatewayHost: "192.168.1.1", gatewayMs: 22.0, internetHost: "1.1.1.1", internetMs: 68.0)
+        let wifiLag = wifiLagTracker.record(gatewayHost: "192.168.1.1", gatewayMs: 42.0, internetHost: "1.1.1.1", internetMs: 88.0)
+        #expect(wifiLag.health.category == .localWiFiLag)
+        #expect(wifiLag.gatewayStats.jitterMs == 20.0)
+    }
 }

@@ -33,6 +33,10 @@ struct PopoverView: View {
     private var dashboardView: some View {
         VStack(spacing: 0) {
             headerSection
+            if state.snapshot.isConnected, state.pingEnabled, state.snapshot.latency.health.severity != .healthy {
+                Divider()
+                healthAlertBanner(issue: state.snapshot.latency.health)
+            }
             Divider()
             metricsGridSection
             if state.pingEnabled {
@@ -117,6 +121,38 @@ struct PopoverView: View {
                 .help("Grant Location Services permission so macOS allows reading the Wi-Fi SSID and BSSID.")
             }
         }
+    }
+
+    // MARK: - Connection Health Alert Banner
+
+    private func healthAlertBanner(issue: ConnectionHealthIssue) -> some View {
+        let isCritical = issue.severity == .critical
+        let accent: Color = isCritical ? .red : .orange
+        let iconName = isCritical ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
+
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: iconName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(issue.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                if !issue.detail.isEmpty {
+                    Text(issue.detail)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(accent.opacity(isCritical ? 0.14 : 0.11))
     }
 
     // MARK: - Core RF & Speed Metrics
@@ -219,48 +255,93 @@ struct PopoverView: View {
                 title: "Gateway Ping",
                 host: lat.gatewayHost ?? state.snapshot.gatewayIPv4 ?? "—",
                 ms: lat.gatewayMs,
-                goodThreshold: 15,
-                warnThreshold: 50
+                stats: lat.gatewayStats
             )
             Divider()
-                .frame(height: 44)
             latencyTile(
                 title: "Internet Ping",
                 host: lat.internetHost,
                 ms: lat.internetMs,
-                goodThreshold: 40,
-                warnThreshold: 100
+                stats: lat.internetStats
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func latencyTile(
         title: String,
         host: String,
         ms: Double?,
-        goodThreshold: Double,
-        warnThreshold: Double
+        stats: PingHopStats
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let dotColor = hopHealthColor(stats.health)
+        let isDegraded = stats.health == .degraded
+        let isCritical = stats.health == .critical
+        let valueText: String = {
+            if let ms { return LatencySnapshot.formatMs(ms) }
+            if stats.consecutiveTimeouts > 0 { return "Timeout" }
+            return "—"
+        }()
+
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(latencyColor(ms, good: goodThreshold, warn: warnThreshold))
+                    .fill(dotColor)
                     .frame(width: 6, height: 6)
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
-                Text(LatencySnapshot.formatMs(ms))
+                Spacer(minLength: 4)
+                Text(valueText)
                     .font(.system(.callout, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(isCritical ? .red : (isDegraded ? .orange : .primary))
+                    .lineLimit(1)
             }
-            Text(host)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+
+            HStack(spacing: 4) {
+                if stats.sampleCount > 0 && stats.packetLossPercent >= 1 {
+                    if let jitterStr = PingHopStats.formatJitter(stats.jitterMs) {
+                        Text(jitterStr)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(host)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 2)
+                    Text("\(Int(stats.packetLossPercent.rounded()))% loss")
+                        .foregroundStyle(stats.packetLossPercent >= 20 ? .red : .orange)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .layoutPriority(2)
+                } else {
+                    Text(host)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if let jitterStr = PingHopStats.formatJitter(stats.jitterMs) {
+                        Text("·")
+                            .foregroundStyle(.quaternary)
+                        Text(jitterStr)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                }
+            }
+            .font(.system(size: 10, design: .monospaced))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isCritical
+                ? Color.red.opacity(0.11)
+                : (isDegraded ? Color.orange.opacity(0.09) : Color.clear)
+        )
     }
 
     // MARK: - On-Demand Speed & Bufferbloat Test (networkQuality)
@@ -465,10 +546,12 @@ struct PopoverView: View {
         }
     }
 
-    private func latencyColor(_ ms: Double?, good: Double, warn: Double) -> Color {
-        guard let ms else { return .secondary.opacity(0.5) }
-        if ms <= good { return .green }
-        if ms <= warn { return .orange }
-        return .red
+    private func hopHealthColor(_ health: HopHealth) -> Color {
+        switch health {
+        case .healthy: return .green
+        case .degraded: return .orange
+        case .critical: return .red
+        case .unknown: return .secondary.opacity(0.5)
+        }
     }
 }

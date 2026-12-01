@@ -8,9 +8,9 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
 
 ## Screenshots
 
-| Dark Mode (Stacked Throughput) | Light Mode (RSSI Readout) | Settings |
-| :---: | :---: | :---: |
-| <img src="./docs/screenshots/dashboard-dark.png" alt="SysInfo Wi-Fi Dark Mode Popover" width="290" /> | <img src="./docs/screenshots/dashboard-light.png" alt="SysInfo Wi-Fi Light Mode Popover" width="290" /> | <img src="./docs/screenshots/settings-dark.png" alt="SysInfo Wi-Fi Settings" width="290" /> |
+| Dark Mode (Stacked Throughput) | Degradation Alert & Jitter/Loss | Light Mode (RSSI Readout) | Settings |
+| :---: | :---: | :---: | :---: |
+| <img src="./docs/screenshots/dashboard-dark.png" alt="SysInfo Wi-Fi Dark Mode Popover" width="215" /> | <img src="./docs/screenshots/degraded-dark.png" alt="SysInfo Wi-Fi Degradation Alert" width="215" /> | <img src="./docs/screenshots/dashboard-light.png" alt="SysInfo Wi-Fi Light Mode Popover" width="215" /> | <img src="./docs/screenshots/settings-dark.png" alt="SysInfo Wi-Fi Settings" width="215" /> |
 
 ---
 
@@ -27,7 +27,7 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
   - Signal strength (**RSSI** in dBm), **Noise Floor** (dBm), derived **SNR** (dB), and weighted **Quality %** (`Excellent / Good / Fair / Weak`)
   - Negotiated **Tx Link Speed** (Mbps), **Wi-Fi generation** (`Wi-Fi 4` through `Wi-Fi 7`), frequency band (`2.4 / 5 / 6 GHz`), channel number, channel width (`20 / 40 / 80 / 160 / 320 MHz`), and security mode (`WPA3 Personal`, `WPA2 Enterprise`, etc.)
 - **Live Throughput** — Real-time download (`↓`) and upload (`↑`) byte rates sampled directly from the active Wi-Fi interface counters (`en0`)
-- **Gateway & Internet Ping Latency** — Concurrent, non-blocking ICMP round-trip latency monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or any custom host)
+- **Gateway & Internet Ping Latency, Jitter & Packet Loss** — Concurrent, non-blocking ICMP monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or custom host) with rolling 30-sample jitter (`±ms`), packet loss %, and automatic root-cause alerts (**Wi-Fi / Router Lag** vs. **Upstream / ISP Slowdown** vs. **No Internet / Router Unreachable**), surfaced via a menu bar `wifi.exclamationmark` indicator, popover alert banner, and tinted latency tiles
 - **On-Demand Speed & Bufferbloat Test** — One-click native `/usr/bin/networkQuality -c` test reporting download/upload Mbps and Apple RPM responsiveness (`High / Medium / Low`)
 - **60-Second Live Sparkline** — Dual-series Signal vs. Noise canvas chart to spot interference spikes and dropouts at a glance
 - **Network Details & One-Click Diagnostics** — Local IPv4, Router IP, interface name, BSSID, and a `Copy Diagnostics` button for troubleshooting

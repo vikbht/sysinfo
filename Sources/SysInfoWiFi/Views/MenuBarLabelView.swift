@@ -7,19 +7,22 @@ struct MenuBarLabelView: View {
     let mode: MenuBarDisplayMode
 
     var body: some View {
+        let healthSeverity = snapshot.isConnected ? snapshot.latency.health.severity : .healthy
+
         if mode == .throughput && snapshot.isConnected {
             let down = "↓" + ByteRateFormatter.formatCompact(snapshot.throughput.downloadBytesPerSec)
             let up = "↑" + ByteRateFormatter.formatCompact(snapshot.throughput.uploadBytesPerSec)
             Image(
                 nsImage: StackedThroughputImageRenderer.render(
                     signalValue: signalVariableValue,
+                    healthSeverity: healthSeverity,
                     top: down,
                     bottom: up
                 )
             )
         } else {
             HStack(spacing: 4) {
-                wifiIcon
+                wifiIcon(healthSeverity: healthSeverity)
                 if let text = snapshot.menuBarText(for: mode) {
                     Text(text)
                         .font(.system(size: 12, weight: .medium, design: .default).monospacedDigit())
@@ -29,9 +32,16 @@ struct MenuBarLabelView: View {
     }
 
     @ViewBuilder
-    private var wifiIcon: some View {
+    private func wifiIcon(healthSeverity: HealthSeverity) -> some View {
         if !snapshot.isPowerOn || !snapshot.isConnected {
             Image(systemName: "wifi.slash")
+        } else if healthSeverity != .healthy {
+            Image(systemName: "wifi.exclamationmark")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(
+                    healthSeverity == .critical ? Color.red : Color.orange,
+                    Color.primary
+                )
         } else {
             Image(systemName: "wifi", variableValue: signalVariableValue)
         }
@@ -64,7 +74,12 @@ enum StackedThroughputImageRenderer {
         return style
     }()
 
-    static func render(signalValue: Double, top: String, bottom: String) -> NSImage {
+    static func render(
+        signalValue: Double,
+        healthSeverity: HealthSeverity,
+        top: String,
+        bottom: String
+    ) -> NSImage {
         let widthPt: CGFloat = 68
         let heightPt: CGFloat = 22
         let scale: CGFloat = 2.0
@@ -92,12 +107,22 @@ enum StackedThroughputImageRenderer {
             NSGraphicsContext.current = context
             context.imageInterpolation = .high
 
-            // Left: dynamic Wi-Fi SF Symbol
-            if let symbol = NSImage(
-                systemSymbolName: "wifi",
-                variableValue: signalValue,
-                accessibilityDescription: "Wi-Fi"
-            )?.withSymbolConfiguration(symbolConfig) {
+            // Left: dynamic Wi-Fi SF Symbol, switching to wifi.exclamationmark when latency/loss degrades
+            let symbolImage: NSImage?
+            if healthSeverity != .healthy {
+                symbolImage = NSImage(
+                    systemSymbolName: "wifi.exclamationmark",
+                    accessibilityDescription: "Wi-Fi Warning"
+                )?.withSymbolConfiguration(symbolConfig)
+            } else {
+                symbolImage = NSImage(
+                    systemSymbolName: "wifi",
+                    variableValue: signalValue,
+                    accessibilityDescription: "Wi-Fi"
+                )?.withSymbolConfiguration(symbolConfig)
+            }
+
+            if let symbol = symbolImage {
                 let symSize = symbol.size
                 let symRect = NSRect(
                     x: max(0, (19 - symSize.width) / 2.0),

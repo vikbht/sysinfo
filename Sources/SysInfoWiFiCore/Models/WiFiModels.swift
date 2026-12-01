@@ -175,11 +175,106 @@ public enum ByteRateFormatter {
     }
 }
 
+public enum HopHealth: String, Sendable, Equatable {
+    case unknown
+    case healthy
+    case degraded
+    case critical
+}
+
+public enum HealthSeverity: String, Sendable, Equatable {
+    case healthy
+    case warning
+    case critical
+}
+
+public enum HealthCategory: String, Sendable, Equatable {
+    case healthy
+    case localWiFiLag
+    case upstreamSlowdown
+    case routerUnreachable
+    case internetUnreachable
+}
+
+public struct PingHopStats: Sendable, Equatable {
+    public let latestMs: Double?
+    public let averageMs: Double?
+    public let baselineMs: Double?
+    public let jitterMs: Double?
+    public let packetLossPercent: Double
+    public let consecutiveTimeouts: Int
+    public let sampleCount: Int
+    public let health: HopHealth
+
+    public static let empty = PingHopStats(
+        latestMs: nil,
+        averageMs: nil,
+        baselineMs: nil,
+        jitterMs: nil,
+        packetLossPercent: 0,
+        consecutiveTimeouts: 0,
+        sampleCount: 0,
+        health: .unknown
+    )
+
+    public init(
+        latestMs: Double?,
+        averageMs: Double?,
+        baselineMs: Double?,
+        jitterMs: Double?,
+        packetLossPercent: Double,
+        consecutiveTimeouts: Int,
+        sampleCount: Int,
+        health: HopHealth
+    ) {
+        self.latestMs = latestMs
+        self.averageMs = averageMs
+        self.baselineMs = baselineMs
+        self.jitterMs = jitterMs
+        self.packetLossPercent = max(0, min(100, packetLossPercent))
+        self.consecutiveTimeouts = max(0, consecutiveTimeouts)
+        self.sampleCount = max(0, sampleCount)
+        self.health = health
+    }
+
+    public static func formatJitter(_ jitterMs: Double?) -> String? {
+        guard let jitterMs else { return nil }
+        if jitterMs < 10 {
+            return String(format: "±%.1f ms", jitterMs)
+        }
+        return String(format: "±%.0f ms", jitterMs.rounded())
+    }
+}
+
+public struct ConnectionHealthIssue: Sendable, Equatable {
+    public let severity: HealthSeverity
+    public let category: HealthCategory
+    public let title: String
+    public let detail: String
+
+    public static let healthy = ConnectionHealthIssue(
+        severity: .healthy,
+        category: .healthy,
+        title: "Healthy",
+        detail: ""
+    )
+
+    public init(severity: HealthSeverity, category: HealthCategory, title: String, detail: String) {
+        self.severity = severity
+        self.category = category
+        self.title = title
+        self.detail = detail
+    }
+}
+
 public struct LatencySnapshot: Sendable, Equatable {
     public let gatewayHost: String?
     public let gatewayMs: Double?
     public let internetHost: String
     public let internetMs: Double?
+    public let gatewayStats: PingHopStats
+    public let internetStats: PingHopStats
+    public let health: ConnectionHealthIssue
     public let lastUpdated: Date?
 
     public static func empty(internetHost: String = "1.1.1.1") -> LatencySnapshot {
@@ -188,6 +283,9 @@ public struct LatencySnapshot: Sendable, Equatable {
             gatewayMs: nil,
             internetHost: internetHost,
             internetMs: nil,
+            gatewayStats: .empty,
+            internetStats: .empty,
+            health: .healthy,
             lastUpdated: nil
         )
     }
@@ -197,12 +295,18 @@ public struct LatencySnapshot: Sendable, Equatable {
         gatewayMs: Double?,
         internetHost: String,
         internetMs: Double?,
+        gatewayStats: PingHopStats = .empty,
+        internetStats: PingHopStats = .empty,
+        health: ConnectionHealthIssue = .healthy,
         lastUpdated: Date?
     ) {
         self.gatewayHost = gatewayHost
         self.gatewayMs = gatewayMs
         self.internetHost = internetHost
         self.internetMs = internetMs
+        self.gatewayStats = gatewayStats
+        self.internetStats = internetStats
+        self.health = health
         self.lastUpdated = lastUpdated
     }
 
@@ -212,6 +316,253 @@ public struct LatencySnapshot: Sendable, Equatable {
             return String(format: "%.1f ms", ms)
         }
         return String(format: "%.0f ms", ms.rounded())
+    }
+}
+
+/// Maintains bounded rolling windows for Gateway and Internet ping probes to compute
+/// average RTT, median baseline, jitter, packet loss %, and root-cause connection health.
+public struct PingHistoryTracker: Sendable {
+    public let maxSamples: Int
+    private var gatewaySamples: [Double?] = []
+    private var internetSamples: [Double?] = []
+
+    public init(maxSamples: Int = 30) {
+        self.maxSamples = max(5, maxSamples)
+    }
+
+    public mutating func reset() {
+        gatewaySamples.removeAll()
+        internetSamples.removeAll()
+    }
+
+    public mutating func record(
+        gatewayHost: String?,
+        gatewayMs: Double?,
+        internetHost: String,
+        internetMs: Double?,
+        timestamp: Date = Date()
+    ) -> LatencySnapshot {
+        if let gatewayHost, !gatewayHost.isEmpty {
+            gatewaySamples.append(gatewayMs)
+            if gatewaySamples.count > maxSamples {
+                gatewaySamples.removeFirst(gatewaySamples.count - maxSamples)
+            }
+        } else {
+            gatewaySamples.removeAll()
+        }
+
+        internetSamples.append(internetMs)
+        if internetSamples.count > maxSamples {
+            internetSamples.removeFirst(internetSamples.count - maxSamples)
+        }
+
+        let gwStats = Self.evaluateHop(
+            samples: gatewaySamples,
+            warnRttMs: 15,
+            critRttMs: 50,
+            warnJitterMs: 8,
+            critJitterMs: 25,
+            baselineMultiplier: 3.0,
+            baselineMinSpikeMs: 12
+        )
+
+        let netStats = Self.evaluateHop(
+            samples: internetSamples,
+            warnRttMs: 55,
+            critRttMs: 120,
+            warnJitterMs: 15,
+            critJitterMs: 45,
+            baselineMultiplier: 2.5,
+            baselineMinSpikeMs: 40
+        )
+
+        let issue = Self.diagnose(
+            gatewayHost: gatewayHost,
+            gateway: gwStats,
+            internetHost: internetHost,
+            internet: netStats
+        )
+
+        return LatencySnapshot(
+            gatewayHost: gatewayHost,
+            gatewayMs: gatewayMs,
+            internetHost: internetHost,
+            internetMs: internetMs,
+            gatewayStats: gwStats,
+            internetStats: netStats,
+            health: issue,
+            lastUpdated: timestamp
+        )
+    }
+
+    public static func evaluateHop(
+        samples: [Double?],
+        warnRttMs: Double,
+        critRttMs: Double,
+        warnJitterMs: Double,
+        critJitterMs: Double,
+        baselineMultiplier: Double,
+        baselineMinSpikeMs: Double
+    ) -> PingHopStats {
+        guard !samples.isEmpty else { return .empty }
+
+        let latest = samples.last ?? nil
+        let successful = samples.compactMap { $0 }
+        let timeouts = samples.count - successful.count
+        let lossPct = (Double(timeouts) / Double(samples.count)) * 100.0
+
+        var consecutiveTimeouts = 0
+        for sample in samples.reversed() {
+            if sample == nil {
+                consecutiveTimeouts += 1
+            } else {
+                break
+            }
+        }
+
+        let average: Double? = successful.isEmpty
+            ? nil
+            : successful.reduce(0, +) / Double(successful.count)
+
+        let baseline: Double?
+        if successful.count >= 3 {
+            let sorted = successful.sorted()
+            let mid = sorted.count / 2
+            baseline = sorted.count % 2 == 0
+                ? (sorted[mid - 1] + sorted[mid]) / 2.0
+                : sorted[mid]
+        } else {
+            baseline = nil
+        }
+
+        // Jitter: mean absolute difference between consecutive successful probes
+        let jitter: Double?
+        if successful.count >= 2 {
+            var diffSum = 0.0
+            for idx in 1..<successful.count {
+                diffSum += abs(successful[idx] - successful[idx - 1])
+            }
+            jitter = diffSum / Double(successful.count - 1)
+        } else {
+            jitter = nil
+        }
+
+        let relativeSpike: Bool
+        if let latest, let baseline, baseline > 0 {
+            relativeSpike = latest >= max(baselineMinSpikeMs, baseline * baselineMultiplier)
+        } else {
+            relativeSpike = false
+        }
+
+        let health: HopHealth
+        if consecutiveTimeouts >= 2
+            || lossPct >= 20
+            || (latest ?? 0) >= critRttMs
+            || (jitter ?? 0) >= critJitterMs
+        {
+            health = .critical
+        } else if consecutiveTimeouts == 1
+            || lossPct >= 5
+            || (latest ?? 0) >= warnRttMs
+            || (jitter ?? 0) >= warnJitterMs
+            || relativeSpike
+        {
+            health = .degraded
+        } else if !successful.isEmpty {
+            health = .healthy
+        } else {
+            health = .unknown
+        }
+
+        return PingHopStats(
+            latestMs: latest,
+            averageMs: average,
+            baselineMs: baseline,
+            jitterMs: jitter,
+            packetLossPercent: lossPct,
+            consecutiveTimeouts: consecutiveTimeouts,
+            sampleCount: samples.count,
+            health: health
+        )
+    }
+
+    public static func diagnose(
+        gatewayHost: String?,
+        gateway: PingHopStats,
+        internetHost: String,
+        internet: PingHopStats
+    ) -> ConnectionHealthIssue {
+        // 1. Router itself is unreachable (2+ consecutive gateway timeouts)
+        if gateway.sampleCount > 0 && gateway.consecutiveTimeouts >= 2 {
+            let target = gatewayHost ?? "router"
+            return ConnectionHealthIssue(
+                severity: .critical,
+                category: .routerUnreachable,
+                title: "Router Unreachable",
+                detail: "Wi-Fi is connected, but \(target) isn't responding (\(Int(gateway.packetLossPercent.rounded()))% loss)"
+            )
+        }
+
+        // 2. Router is reachable, but internet is completely timing out
+        if internet.sampleCount > 0 && internet.consecutiveTimeouts >= 2 && gateway.health != .critical {
+            let gwText = LatencySnapshot.formatMs(gateway.latestMs)
+            return ConnectionHealthIssue(
+                severity: .critical,
+                category: .internetUnreachable,
+                title: "No Internet Access",
+                detail: "Router OK (\(gwText)), but \(internetHost) timed out"
+            )
+        }
+
+        // 3. Gateway is degraded or critical -> local Wi-Fi / router bottleneck
+        if gateway.health == .critical || gateway.health == .degraded {
+            let severity: HealthSeverity = (gateway.health == .critical || internet.health == .critical) ? .critical : .warning
+            var parts: [String] = []
+            if let gwMs = gateway.latestMs {
+                parts.append("Gateway \(LatencySnapshot.formatMs(gwMs))")
+            } else {
+                parts.append("Gateway timeout")
+            }
+            if let jitter = gateway.jitterMs, jitter >= 5, let jStr = PingHopStats.formatJitter(jitter) {
+                parts.append("\(jStr) jitter")
+            }
+            if gateway.packetLossPercent >= 5 {
+                parts.append("\(Int(gateway.packetLossPercent.rounded()))% loss")
+            }
+            return ConnectionHealthIssue(
+                severity: severity,
+                category: .localWiFiLag,
+                title: severity == .critical ? "Local Wi-Fi / Router Issue" : "Wi-Fi / Router Lag",
+                detail: parts.joined(separator: " · ")
+            )
+        }
+
+        // 4. Gateway is healthy, but Internet is degraded or critical -> upstream / ISP / VPN bottleneck
+        if internet.health == .critical || internet.health == .degraded {
+            let severity: HealthSeverity = (internet.health == .critical) ? .critical : .warning
+            var parts: [String] = []
+            if let gwMs = gateway.latestMs {
+                parts.append("Router OK (\(LatencySnapshot.formatMs(gwMs)))")
+            }
+            if let netMs = internet.latestMs {
+                parts.append("Internet \(LatencySnapshot.formatMs(netMs))")
+            } else {
+                parts.append("Internet timeout")
+            }
+            if internet.packetLossPercent >= 5 {
+                parts.append("\(Int(internet.packetLossPercent.rounded()))% loss")
+            } else if let jitter = internet.jitterMs, jitter >= 15, let jStr = PingHopStats.formatJitter(jitter) {
+                parts.append("\(jStr) jitter")
+            }
+            return ConnectionHealthIssue(
+                severity: severity,
+                category: .upstreamSlowdown,
+                title: severity == .critical ? "Upstream / ISP Degradation" : "Upstream / ISP Slowdown",
+                detail: parts.joined(separator: " · ")
+            )
+        }
+
+        return .healthy
     }
 }
 
@@ -455,10 +806,14 @@ public struct WiFiSnapshot: Sendable, Equatable {
             safeBSSID = TextSanitizer.sanitizeNetworkIdentifier(bssid, maxLength: 32) ?? "<Redacted / Unavailable>"
         }
 
+        let gwMeta = Self.formatHopDiagnostics(latency.gatewayStats, host: gatewayIPv4 ?? "—")
+        let netMeta = Self.formatHopDiagnostics(latency.internetStats, host: latency.internetHost)
+
         var lines: [String] = [
             "SysInfo Wi-Fi Diagnostics (\(formatter.string(from: timestamp)))",
             "----------------------------------------",
             "Status:       \(isConnected ? "Connected (\(quality.label), \(qualityScore)%)" : (isPowerOn ? "Disconnected" : "Wi-Fi Off"))",
+            "Link Health:  \(latency.health.severity == .healthy ? "Healthy" : "\(latency.health.title) — \(latency.health.detail)")",
             "Interface:    \(interfaceName)",
             "SSID:         \(safeSSID)",
             "BSSID:        \(safeBSSID)",
@@ -468,8 +823,8 @@ public struct WiFiSnapshot: Sendable, Equatable {
             "SNR:          \(snr.map { "\($0) dB" } ?? "—")",
             "Link Speed:   \(transmitRateMbps.map { "\(Int($0.rounded())) Mbps" } ?? "—")",
             "Throughput:   ↓ \(ByteRateFormatter.formatDetailed(throughput.downloadBytesPerSec)) / ↑ \(ByteRateFormatter.formatDetailed(throughput.uploadBytesPerSec))",
-            "Gateway Ping: \(LatencySnapshot.formatMs(latency.gatewayMs)) (\(gatewayIPv4 ?? "—"))",
-            "Internet Ping:\(LatencySnapshot.formatMs(latency.internetMs)) (\(latency.internetHost))",
+            "Gateway Ping: \(LatencySnapshot.formatMs(latency.gatewayMs)) (\(gwMeta))",
+            "Internet Ping:\(LatencySnapshot.formatMs(latency.internetMs)) (\(netMeta))",
             "Local IP:     \(localIPv4 ?? "—")",
             "Router IP:    \(gatewayIPv4 ?? "—")"
         ]
@@ -480,5 +835,19 @@ public struct WiFiSnapshot: Sendable, Equatable {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func formatHopDiagnostics(_ stats: PingHopStats, host: String) -> String {
+        var parts = [host]
+        if let avg = stats.averageMs {
+            parts.append("avg \(LatencySnapshot.formatMs(avg))")
+        }
+        if let jitter = PingHopStats.formatJitter(stats.jitterMs) {
+            parts.append("jitter \(jitter)")
+        }
+        if stats.sampleCount > 0 && stats.packetLossPercent > 0 {
+            parts.append("\(Int(stats.packetLossPercent.rounded()))% loss")
+        }
+        return parts.joined(separator: ", ")
     }
 }

@@ -319,12 +319,95 @@ public struct LatencySnapshot: Sendable, Equatable {
     }
 }
 
+public enum AlertSensitivity: String, CaseIterable, Identifiable, Sendable {
+    case relaxed
+    case balanced
+    case strict
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .relaxed: return "Relaxed"
+        case .balanced: return "Balanced"
+        case .strict: return "Strict"
+        }
+    }
+
+    public struct HopThresholds: Sendable, Equatable {
+        public let warnRttMs: Double
+        public let critRttMs: Double
+        public let warnJitterMs: Double
+        public let critJitterMs: Double
+        public let baselineMultiplier: Double
+        public let baselineMinDeltaMs: Double
+        public let warnLossPct: Double
+        public let critLossPct: Double
+        public let critConsecutiveTimeouts: Int
+    }
+
+    public var gatewayThresholds: HopThresholds {
+        switch self {
+        case .relaxed:
+            return HopThresholds(
+                warnRttMs: 60, critRttMs: 150,
+                warnJitterMs: 35, critJitterMs: 80,
+                baselineMultiplier: 4.0, baselineMinDeltaMs: 40,
+                warnLossPct: 15, critLossPct: 35, critConsecutiveTimeouts: 4
+            )
+        case .balanced:
+            return HopThresholds(
+                warnRttMs: 35, critRttMs: 100,
+                warnJitterMs: 20, critJitterMs: 50,
+                baselineMultiplier: 3.0, baselineMinDeltaMs: 25,
+                warnLossPct: 10, critLossPct: 25, critConsecutiveTimeouts: 3
+            )
+        case .strict:
+            return HopThresholds(
+                warnRttMs: 18, critRttMs: 55,
+                warnJitterMs: 10, critJitterMs: 28,
+                baselineMultiplier: 2.5, baselineMinDeltaMs: 15,
+                warnLossPct: 5, critLossPct: 20, critConsecutiveTimeouts: 2
+            )
+        }
+    }
+
+    public var internetThresholds: HopThresholds {
+        switch self {
+        case .relaxed:
+            return HopThresholds(
+                warnRttMs: 140, critRttMs: 260,
+                warnJitterMs: 50, critJitterMs: 110,
+                baselineMultiplier: 3.0, baselineMinDeltaMs: 70,
+                warnLossPct: 15, critLossPct: 35, critConsecutiveTimeouts: 4
+            )
+        case .balanced:
+            return HopThresholds(
+                warnRttMs: 90, critRttMs: 180,
+                warnJitterMs: 30, critJitterMs: 75,
+                baselineMultiplier: 2.5, baselineMinDeltaMs: 45,
+                warnLossPct: 10, critLossPct: 25, critConsecutiveTimeouts: 3
+            )
+        case .strict:
+            return HopThresholds(
+                warnRttMs: 60, critRttMs: 130,
+                warnJitterMs: 18, critJitterMs: 45,
+                baselineMultiplier: 2.0, baselineMinDeltaMs: 30,
+                warnLossPct: 5, critLossPct: 20, critConsecutiveTimeouts: 2
+            )
+        }
+    }
+}
+
 /// Maintains bounded rolling windows for Gateway and Internet ping probes to compute
-/// average RTT, median baseline, jitter, packet loss %, and root-cause connection health.
+/// smoothed RTT, outlier-resistant jitter, packet loss %, and root-cause connection health.
 public struct PingHistoryTracker: Sendable {
     public let maxSamples: Int
     private var gatewaySamples: [Double?] = []
     private var internetSamples: [Double?] = []
+    private var lastGatewayHost: String?
+    private var lastInternetHost: String = "1.1.1.1"
+    private var lastTimestamp: Date?
 
     public init(maxSamples: Int = 30) {
         self.maxSamples = max(5, maxSamples)
@@ -333,6 +416,8 @@ public struct PingHistoryTracker: Sendable {
     public mutating func reset() {
         gatewaySamples.removeAll()
         internetSamples.removeAll()
+        lastGatewayHost = nil
+        lastTimestamp = nil
     }
 
     public mutating func record(
@@ -340,8 +425,13 @@ public struct PingHistoryTracker: Sendable {
         gatewayMs: Double?,
         internetHost: String,
         internetMs: Double?,
+        sensitivity: AlertSensitivity = .balanced,
         timestamp: Date = Date()
     ) -> LatencySnapshot {
+        lastGatewayHost = gatewayHost
+        lastInternetHost = internetHost
+        lastTimestamp = timestamp
+
         if let gatewayHost, !gatewayHost.isEmpty {
             gatewaySamples.append(gatewayMs)
             if gatewaySamples.count > maxSamples {
@@ -356,53 +446,45 @@ public struct PingHistoryTracker: Sendable {
             internetSamples.removeFirst(internetSamples.count - maxSamples)
         }
 
-        let gwStats = Self.evaluateHop(
-            samples: gatewaySamples,
-            warnRttMs: 15,
-            critRttMs: 50,
-            warnJitterMs: 8,
-            critJitterMs: 25,
-            baselineMultiplier: 3.0,
-            baselineMinSpikeMs: 12
-        )
+        return currentSnapshot(sensitivity: sensitivity)
+    }
 
-        let netStats = Self.evaluateHop(
-            samples: internetSamples,
-            warnRttMs: 55,
-            critRttMs: 120,
-            warnJitterMs: 15,
-            critJitterMs: 45,
-            baselineMultiplier: 2.5,
-            baselineMinSpikeMs: 40
-        )
+    /// Re-evaluates the existing rolling window using a new sensitivity preset without losing history.
+    public func currentSnapshot(sensitivity: AlertSensitivity) -> LatencySnapshot {
+        guard !internetSamples.isEmpty || !gatewaySamples.isEmpty else {
+            return .empty(internetHost: lastInternetHost)
+        }
+
+        let gwThresholds = sensitivity.gatewayThresholds
+        let netThresholds = sensitivity.internetThresholds
+
+        let gwStats = Self.evaluateHop(samples: gatewaySamples, thresholds: gwThresholds)
+        let netStats = Self.evaluateHop(samples: internetSamples, thresholds: netThresholds)
 
         let issue = Self.diagnose(
-            gatewayHost: gatewayHost,
+            gatewayHost: lastGatewayHost,
             gateway: gwStats,
-            internetHost: internetHost,
-            internet: netStats
+            gatewayCritTimeouts: gwThresholds.critConsecutiveTimeouts,
+            internetHost: lastInternetHost,
+            internet: netStats,
+            internetCritTimeouts: netThresholds.critConsecutiveTimeouts
         )
 
         return LatencySnapshot(
-            gatewayHost: gatewayHost,
-            gatewayMs: gatewayMs,
-            internetHost: internetHost,
-            internetMs: internetMs,
+            gatewayHost: lastGatewayHost,
+            gatewayMs: gwStats.latestMs,
+            internetHost: lastInternetHost,
+            internetMs: netStats.latestMs,
             gatewayStats: gwStats,
             internetStats: netStats,
             health: issue,
-            lastUpdated: timestamp
+            lastUpdated: lastTimestamp
         )
     }
 
     public static func evaluateHop(
         samples: [Double?],
-        warnRttMs: Double,
-        critRttMs: Double,
-        warnJitterMs: Double,
-        critJitterMs: Double,
-        baselineMultiplier: Double,
-        baselineMinSpikeMs: Double
+        thresholds: AlertSensitivity.HopThresholds
     ) -> PingHopStats {
         guard !samples.isEmpty else { return .empty }
 
@@ -424,47 +506,64 @@ public struct PingHistoryTracker: Sendable {
             ? nil
             : successful.reduce(0, +) / Double(successful.count)
 
-        let baseline: Double?
-        if successful.count >= 3 {
-            let sorted = successful.sorted()
-            let mid = sorted.count / 2
-            baseline = sorted.count % 2 == 0
-                ? (sorted[mid - 1] + sorted[mid]) / 2.0
-                : sorted[mid]
-        } else {
-            baseline = nil
-        }
+        // Long-window median baseline (requires >= 8 successful samples to stabilize)
+        let baseline: Double? = successful.count >= 8 ? Self.median(of: successful) : nil
 
-        // Jitter: mean absolute difference between consecutive successful probes
+        // Recent smoothed RTT: median of successful probes in the last 5 samples.
+        // Ignores isolated 1-2 probe Wi-Fi/AWDL/mesh scan spikes while catching sustained lag quickly.
+        let recentWindow = Array(samples.suffix(5))
+        let recentSuccessful = recentWindow.compactMap { $0 }
+        let recentMedianMs: Double? = recentSuccessful.count >= 3 ? Self.median(of: recentSuccessful) : nil
+
+        // Outlier-resistant recent jitter over the last 10 successful probes:
+        // Drops the top 2 successive diffs (up-edge + down-edge of a single isolated spike) when >= 5 diffs exist.
+        let recentForJitter = Array(successful.suffix(10))
         let jitter: Double?
-        if successful.count >= 2 {
-            var diffSum = 0.0
-            for idx in 1..<successful.count {
-                diffSum += abs(successful[idx] - successful[idx - 1])
+        if recentForJitter.count >= 2 {
+            var diffs: [Double] = []
+            diffs.reserveCapacity(recentForJitter.count - 1)
+            for idx in 1..<recentForJitter.count {
+                diffs.append(abs(recentForJitter[idx] - recentForJitter[idx - 1]))
             }
-            jitter = diffSum / Double(successful.count - 1)
+            if diffs.count >= 5 {
+                let sortedDiffs = diffs.sorted()
+                let trimmed = sortedDiffs.dropLast(2)
+                jitter = trimmed.reduce(0, +) / Double(trimmed.count)
+            } else if diffs.count >= 3 {
+                jitter = Self.median(of: diffs)
+            } else {
+                jitter = diffs.reduce(0, +) / Double(diffs.count)
+            }
         } else {
             jitter = nil
         }
 
+        // Relative spike only triggers on sustained recent median elevation above an established baseline
         let relativeSpike: Bool
-        if let latest, let baseline, baseline > 0 {
-            relativeSpike = latest >= max(baselineMinSpikeMs, baseline * baselineMultiplier)
+        if let recentMedianMs, let baseline, baseline > 0 {
+            relativeSpike = recentMedianMs >= baseline * thresholds.baselineMultiplier
+                && (recentMedianMs - baseline) >= thresholds.baselineMinDeltaMs
         } else {
             relativeSpike = false
         }
 
+        // Loss triggers require repeated drops rather than a single stray ICMP packet
+        let hasCriticalLoss = consecutiveTimeouts >= thresholds.critConsecutiveTimeouts
+            || (samples.count >= 10 && timeouts >= 3 && lossPct >= thresholds.critLossPct)
+        let hasWarningLoss = consecutiveTimeouts >= 2
+            || (samples.count >= 10 && timeouts >= 2 && lossPct >= thresholds.warnLossPct)
+
+        let hasEnoughJitterSamples = recentForJitter.count >= 4
+
         let health: HopHealth
-        if consecutiveTimeouts >= 2
-            || lossPct >= 20
-            || (latest ?? 0) >= critRttMs
-            || (jitter ?? 0) >= critJitterMs
+        if hasCriticalLoss
+            || (recentMedianMs ?? 0) >= thresholds.critRttMs
+            || (hasEnoughJitterSamples && (jitter ?? 0) >= thresholds.critJitterMs)
         {
             health = .critical
-        } else if consecutiveTimeouts == 1
-            || lossPct >= 5
-            || (latest ?? 0) >= warnRttMs
-            || (jitter ?? 0) >= warnJitterMs
+        } else if hasWarningLoss
+            || (recentMedianMs ?? 0) >= thresholds.warnRttMs
+            || (hasEnoughJitterSamples && (jitter ?? 0) >= thresholds.warnJitterMs)
             || relativeSpike
         {
             health = .degraded
@@ -486,14 +585,25 @@ public struct PingHistoryTracker: Sendable {
         )
     }
 
+    private static func median(of values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count % 2 == 0 {
+            return (sorted[mid - 1] + sorted[mid]) / 2.0
+        }
+        return sorted[mid]
+    }
+
     public static func diagnose(
         gatewayHost: String?,
         gateway: PingHopStats,
+        gatewayCritTimeouts: Int = 3,
         internetHost: String,
-        internet: PingHopStats
+        internet: PingHopStats,
+        internetCritTimeouts: Int = 3
     ) -> ConnectionHealthIssue {
-        // 1. Router itself is unreachable (2+ consecutive gateway timeouts)
-        if gateway.sampleCount > 0 && gateway.consecutiveTimeouts >= 2 {
+        // 1. Router itself is unreachable (sustained consecutive gateway timeouts)
+        if gateway.sampleCount > 0 && gateway.consecutiveTimeouts >= gatewayCritTimeouts {
             let target = gatewayHost ?? "router"
             return ConnectionHealthIssue(
                 severity: .critical,
@@ -504,7 +614,7 @@ public struct PingHistoryTracker: Sendable {
         }
 
         // 2. Router is reachable, but internet is completely timing out
-        if internet.sampleCount > 0 && internet.consecutiveTimeouts >= 2 && gateway.health != .critical {
+        if internet.sampleCount > 0 && internet.consecutiveTimeouts >= internetCritTimeouts && gateway.health != .critical {
             let gwText = LatencySnapshot.formatMs(gateway.latestMs)
             return ConnectionHealthIssue(
                 severity: .critical,
@@ -523,7 +633,7 @@ public struct PingHistoryTracker: Sendable {
             } else {
                 parts.append("Gateway timeout")
             }
-            if let jitter = gateway.jitterMs, jitter >= 5, let jStr = PingHopStats.formatJitter(jitter) {
+            if let jitter = gateway.jitterMs, jitter >= 10, let jStr = PingHopStats.formatJitter(jitter) {
                 parts.append("\(jStr) jitter")
             }
             if gateway.packetLossPercent >= 5 {
@@ -551,7 +661,7 @@ public struct PingHistoryTracker: Sendable {
             }
             if internet.packetLossPercent >= 5 {
                 parts.append("\(Int(internet.packetLossPercent.rounded()))% loss")
-            } else if let jitter = internet.jitterMs, jitter >= 15, let jStr = PingHopStats.formatJitter(jitter) {
+            } else if let jitter = internet.jitterMs, jitter >= 20, let jStr = PingHopStats.formatJitter(jitter) {
                 parts.append("\(jStr) jitter")
             }
             return ConnectionHealthIssue(

@@ -97,6 +97,20 @@ struct SettingsView: View {
                                 .controlSize(.mini)
                             }
                         }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Alert Sensitivity")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Picker("Alert Sensitivity", selection: $state.alertSensitivity) {
+                                ForEach(AlertSensitivity.allCases) { level in
+                                    Text(level.title).tag(level)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                        }
+                        .padding(.top, 2)
                     }
                 }
 

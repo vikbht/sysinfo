@@ -75,6 +75,38 @@ public final class AppState {
         }
     }
 
+    public var alertSensitivity: AlertSensitivity {
+        didSet {
+            defaults.set(alertSensitivity.rawValue, forKey: Keys.alertSensitivity)
+            if pingEnabled && snapshot.isConnected {
+                let reevaluated = pingHistory.currentSnapshot(sensitivity: alertSensitivity)
+                self.latestLatency = reevaluated
+                let s = self.snapshot
+                self.snapshot = WiFiSnapshot(
+                    interfaceName: s.interfaceName,
+                    isPowerOn: s.isPowerOn,
+                    isConnected: s.isConnected,
+                    ssid: s.ssid,
+                    bssid: s.bssid,
+                    rssi: s.rssi,
+                    noise: s.noise,
+                    transmitRateMbps: s.transmitRateMbps,
+                    channelNumber: s.channelNumber,
+                    channelBand: s.channelBand,
+                    channelWidth: s.channelWidth,
+                    phyMode: s.phyMode,
+                    security: s.security,
+                    countryCode: s.countryCode,
+                    localIPv4: s.localIPv4,
+                    gatewayIPv4: s.gatewayIPv4,
+                    throughput: s.throughput,
+                    latency: reevaluated,
+                    timestamp: s.timestamp
+                )
+            }
+        }
+    }
+
     public var launchAtLogin: Bool {
         didSet {
             guard launchAtLogin != oldValue else { return }
@@ -112,6 +144,7 @@ public final class AppState {
         static let pollInterval = "sysinfo.wifi.pollInterval"
         static let pingEnabled = "sysinfo.wifi.pingEnabled"
         static let pingHost = "sysinfo.wifi.pingHost"
+        static let alertSensitivity = "sysinfo.wifi.alertSensitivity"
         static let meshNodes = "sysinfo.wifi.meshNodes"
         static let matchDerivedMeshBSSIDs = "sysinfo.wifi.matchDerivedMeshBSSIDs"
     }
@@ -127,6 +160,8 @@ public final class AppState {
         let rawSavedPingHost = (defaults.string(forKey: Keys.pingHost) ?? "1.1.1.1")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let savedPingHost = PingMonitor.isValidHost(rawSavedPingHost) ? rawSavedPingHost : "1.1.1.1"
+        let savedSensitivity = defaults.string(forKey: Keys.alertSensitivity)
+            .flatMap(AlertSensitivity.init(rawValue:)) ?? .balanced
         let savedDerivedMatch = defaults.object(forKey: Keys.matchDerivedMeshBSSIDs) as? Bool ?? true
         let savedMeshNodes: [MeshNode] = {
             guard let data = defaults.data(forKey: Keys.meshNodes),
@@ -148,6 +183,7 @@ public final class AppState {
         self.pollInterval = interval
         self.pingEnabled = savedPingEnabled
         self.pingHost = savedPingHost
+        self.alertSensitivity = savedSensitivity
         self.matchDerivedMeshBSSIDs = savedDerivedMatch
         self.meshNodes = savedMeshNodes
         self.latestLatency = .empty(internetHost: savedPingHost)
@@ -415,6 +451,7 @@ public final class AppState {
                 gatewayMs: rawResult.gatewayMs,
                 internetHost: rawResult.internetHost,
                 internetMs: rawResult.internetMs,
+                sensitivity: self.alertSensitivity,
                 timestamp: rawResult.lastUpdated ?? Date()
             )
             self.latestLatency = enriched

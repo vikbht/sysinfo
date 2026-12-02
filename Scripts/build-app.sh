@@ -37,13 +37,13 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
 if [[ "${UNIVERSAL}" == "true" ]]; then
     echo "Building ${APP_NAME} (${BUILD_CONFIG}, universal arm64 + x86_64)..."
-    swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64 "${EXTRA_FLAGS[@]}" --product "${APP_NAME}"
-    BIN_DIR="$(swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64 "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64 ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} --product "${APP_NAME}"
+    BIN_DIR="$(swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64 ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} --show-bin-path)"
     BIN_PATH="${BIN_DIR}/${APP_NAME}"
 else
     echo "Building ${APP_NAME} (${BUILD_CONFIG})..."
-    swift build -c "${BUILD_CONFIG}" "${EXTRA_FLAGS[@]}" --product "${APP_NAME}"
-    BIN_DIR="$(swift build -c "${BUILD_CONFIG}" "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    swift build -c "${BUILD_CONFIG}" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} --product "${APP_NAME}"
+    BIN_DIR="$(swift build -c "${BUILD_CONFIG}" ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} --show-bin-path)"
     BIN_PATH="${BIN_DIR}/${APP_NAME}"
 fi
 

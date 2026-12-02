@@ -452,14 +452,35 @@ struct PopoverView: View {
 
     private var networkDetailsSection: some View {
         let s = state.snapshot
-        return Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
-            GridRow {
+        return VStack(spacing: 5) {
+            HStack(spacing: 12) {
                 detailItem(label: "Local IP", value: s.localIPv4 ?? "—")
                 detailItem(label: "Router", value: s.gatewayIPv4 ?? "—")
             }
-            GridRow {
-                detailItem(label: "Interface", value: s.interfaceName)
-                detailItem(label: "BSSID", value: s.bssid ?? (s.isConnected ? "Hidden" : "—"))
+
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Text("Interface")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(s.interfaceName)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+                .fixedSize()
+
+                HStack(spacing: 6) {
+                    Text("BSSID")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(s.bssid ?? (s.isConnected ? "Hidden" : "—"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, 14)

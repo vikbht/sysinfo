@@ -12,6 +12,8 @@ This roadmap tracks planned enhancements for **SysInfo Wi-Fi**. Each item is lin
 - [x] Concurrent Gateway & Internet ICMP ping latency monitoring
 - [x] 60-second live Signal vs. Noise sparkline chart
 - [x] Privacy-aware Location Services SSID/BSSID unlock, redacted clipboard diagnostics, and Hardened Runtime signing
+- [x] Mesh Node friendly names with automatic derived 2.4/5/6 GHz BSSID matching (`MeshNodesView`)
+- [x] Smoothed 5-probe median & outlier-trimmed jitter alerts with configurable Alert Sensitivity (`Relaxed / Balanced / Strict`)
 
 ---
 

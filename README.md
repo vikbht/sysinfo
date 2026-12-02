@@ -31,7 +31,7 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
   - Signal strength (**RSSI** in dBm), **Noise Floor** (dBm), derived **SNR** (dB), and weighted **Quality %** (`Excellent / Good / Fair / Weak`)
   - Negotiated **Tx Link Speed** (Mbps), **Wi-Fi generation** (`Wi-Fi 4` through `Wi-Fi 7`), frequency band (`2.4 / 5 / 6 GHz`), channel number, channel width (`20 / 40 / 80 / 160 / 320 MHz`), and security mode (`WPA3 Personal`, `WPA2 Enterprise`, etc.)
 - **Live Throughput** — Real-time download (`↓`) and upload (`↑`) byte rates sampled directly from the active Wi-Fi interface counters (`en0`)
-- **Gateway & Internet Ping Latency, Jitter & Packet Loss** — Concurrent, non-blocking ICMP monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or custom host) with rolling 30-sample jitter (`±ms`), packet loss %, and automatic root-cause alerts (**Wi-Fi / Router Lag** vs. **Upstream / ISP Slowdown** vs. **No Internet / Router Unreachable**), surfaced via a menu bar `wifi.exclamationmark` indicator, popover alert banner, and tinted latency tiles
+- **Gateway & Internet Ping Latency, Jitter & Packet Loss** — Concurrent, non-blocking ICMP monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or custom host) with smoothed 5-probe median RTT, outlier-trimmed recent jitter (`±ms`), packet loss %, configurable **Alert Sensitivity** (`Relaxed / Balanced / Strict`), and automatic root-cause alerts (**Wi-Fi / Router Lag** vs. **Upstream / ISP Slowdown** vs. **No Internet / Router Unreachable**) surfaced via a menu bar `wifi.exclamationmark` indicator, popover alert banner, and tinted latency tiles
 - **On-Demand Speed & Bufferbloat Test** — One-click native `/usr/bin/networkQuality -c` test reporting download/upload Mbps and Apple RPM responsiveness (`High / Medium / Low`)
 - **Mesh Node Friendly Names & BSSID Derivation** — Map your mesh nodes' printed base MAC IDs to human-readable names (e.g., `Living Room`, `Office`, `Upstairs`) with automatic matching of derived 2.4/5/6 GHz radio BSSIDs (LAA bit & last-octet offsets) and one-click `"Use Current"` capture
 - **60-Second Live Sparkline** — Dual-series Signal vs. Noise canvas chart to spot interference spikes and dropouts at a glance
@@ -97,32 +97,41 @@ Starting with macOS 14 Sonoma, Apple redacts Wi-Fi **SSID** and **BSSID** from `
 
 ```text
 sysinfo/
+├── .github/workflows/
+│   ├── ci.yml                                     # macOS CI: tests, release build, signature & icon checks
+│   └── release.yml                                # Tagged Universal (arm64 + x86_64) GitHub Releases
 ├── Package.swift                                  # SwiftPM manifest (SysInfoWiFiCore, SysInfoWiFi, Tests)
 ├── Resources/
-│   └── Info.plist                                 # LSUIElement=true, Location usage description
+│   ├── AppIcon.icns                               # Native multi-resolution macOS squircle app icon
+│   └── Info.plist                                 # LSUIElement=true, icon & Location usage description
 ├── Scripts/
-│   └── build-app.sh                               # Release build, .app bundle assembly & ad-hoc signing
+│   ├── build-app.sh                               # Release/Universal .app assembly & Hardened Runtime signing
+│   └── generate-icon.swift                        # CoreGraphics + ICNS icon generator
 ├── Sources/
 │   ├── SysInfoWiFiCore/
 │   │   ├── Models/
-│   │   │   └── WiFiModels.swift                   # Snapshot, quality scoring, formatters, diagnostics
+│   │   │   ├── WiFiModels.swift                   # Snapshot, quality scoring, PingHistoryTracker, diagnostics
+│   │   │   └── MeshNode.swift                     # MeshNode model, MAC normalizer & derived BSSID matcher
 │   │   └── Services/
-│   │       ├── AppState.swift                     # @Observable coordinator, scheduler, sleep/path handling
+│   │       ├── AppState.swift                     # @Observable coordinator, scheduler, persistence & lifecycle
 │   │       ├── WiFiMonitor.swift                  # CoreWLAN interface reader
 │   │       ├── ThroughputMonitor.swift            # getifaddrs AF_LINK byte counter deltas
 │   │       ├── NetworkInfoProvider.swift          # Local IPv4 & SCDynamicStore gateway lookup
 │   │       ├── PingMonitor.swift                  # Async concurrent ICMP latency probes
+│   │       ├── SpeedTestMonitor.swift             # Native macOS /usr/bin/networkQuality -c runner
 │   │       └── LocationAuthManager.swift          # Optional CoreLocation SSID/BSSID authorization
 │   └── SysInfoWiFi/
 │       ├── SysInfoWiFiApp.swift                   # MenuBarExtra (.window style) app entry point
 │       └── Views/
-│           ├── MenuBarLabelView.swift             # Dynamic SF Symbol + monospaced readout
-│           ├── PopoverView.swift                  # Main metrics dashboard, latency strip & footer
+│           ├── MenuBarLabelView.swift             # Dynamic SF Symbol, warning icon & stacked Retina throughput
+│           ├── PopoverView.swift                  # Metrics dashboard, health banner, latency, speed test & footer
 │           ├── SignalSparklineView.swift          # 60-sample Signal vs. Noise Canvas chart
-│           └── SettingsView.swift                 # Inline display mode, poll rate, ping & login settings
-└── Tests/
-    └── SysInfoWiFiTests/
-        └── SysInfoWiFiCoreTests.swift             # Unit tests for scoring, throughput, ping & formatting
+│           ├── SettingsView.swift                 # Display mode, poll rate, ping sensitivity & login settings
+│           └── MeshNodesView.swift                # Mesh node MAC-to-name configuration screen
+├── Tests/
+│   └── SysInfoWiFiTests/
+│       └── SysInfoWiFiCoreTests.swift             # 11 unit & security regression tests
+└── docs/screenshots/                              # Retina dark, light, degraded, settings & mesh screenshots
 ```
 
 For an in-depth technical overview of data flow, concurrency, macOS API choices, and design trade-offs, see [ARCHITECTURE.md](./ARCHITECTURE.md).

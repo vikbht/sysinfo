@@ -3,13 +3,32 @@ import Observation
 import SwiftUI
 import SysInfoWiFiCore
 
+enum PopoverPage: Equatable {
+    case dashboard
+    case settings
+    case meshNodes(returnToSettings: Bool)
+}
+
 @MainActor
 @Observable
 final class PopoverUIState {
-    var showingSettings = false
+    var page: PopoverPage = .dashboard
     var copiedFeedback = false
     var draftPingHost = ""
     var pingHostError: String?
+
+    // Mesh node editor state
+    var editingNodeID: UUID?
+    var draftNodeName = ""
+    var draftNodeMAC = ""
+    var meshNodeError: String?
+
+    func resetMeshEditor() {
+        editingNodeID = nil
+        draftNodeName = ""
+        draftNodeMAC = ""
+        meshNodeError = nil
+    }
 }
 
 struct PopoverView: View {
@@ -18,12 +37,32 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if uiState.showingSettings {
-                SettingsView(state: state, uiState: uiState) {
-                    uiState.showingSettings = false
-                }
-            } else {
+            switch uiState.page {
+            case .dashboard:
                 dashboardView
+            case .settings:
+                SettingsView(
+                    state: state,
+                    uiState: uiState,
+                    onOpenMeshNodes: {
+                        uiState.resetMeshEditor()
+                        uiState.page = .meshNodes(returnToSettings: true)
+                    },
+                    onDone: {
+                        uiState.page = .dashboard
+                    }
+                )
+            case .meshNodes(let returnToSettings):
+                MeshNodesView(
+                    state: state,
+                    uiState: uiState,
+                    onBack: {
+                        uiState.page = returnToSettings ? .settings : .dashboard
+                    },
+                    onDone: {
+                        uiState.page = .dashboard
+                    }
+                )
             }
         }
         .frame(width: 344)
@@ -74,6 +113,16 @@ struct PopoverView: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
                             .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+                    }
+
+                    if let matched = state.matchedMeshNode {
+                        Text(matched.node.name)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.blue.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(.blue)
+                            .lineLimit(1)
                     }
                 }
 
@@ -482,6 +531,47 @@ struct PopoverView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+
+            if s.isConnected, let currentBSSID = s.bssid {
+                HStack(spacing: 6) {
+                    Text("Mesh Node")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if let matched = state.matchedMeshNode {
+                        HStack(spacing: 5) {
+                            Text(matched.node.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if matched.kind == .derived {
+                                Text("from \(matched.node.macAddress)")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                            Button {
+                                uiState.resetMeshEditor()
+                                uiState.page = .meshNodes(returnToSettings: false)
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .help("Configure mesh nodes")
+                        }
+                    } else {
+                        Button("Name this node…") {
+                            uiState.resetMeshEditor()
+                            uiState.draftNodeMAC = currentBSSID
+                            uiState.page = .meshNodes(returnToSettings: false)
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                    }
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -535,7 +625,7 @@ struct PopoverView: View {
             Button {
                 uiState.draftPingHost = state.pingHost
                 uiState.pingHostError = nil
-                uiState.showingSettings = true
+                uiState.page = .settings
             } label: {
                 Image(systemName: "gearshape")
                     .font(.caption)

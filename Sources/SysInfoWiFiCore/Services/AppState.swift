@@ -13,7 +13,23 @@ public final class AppState {
     public private(set) var isSleeping = false
     public private(set) var isPinging = false
     public private(set) var speedTestState: SpeedTestState = .idle
+    public private(set) var meshNodes: [MeshNode] = []
     public private(set) var lastDiagnosticsCopiedAt: Date?
+
+    public var matchDerivedMeshBSSIDs: Bool {
+        didSet {
+            defaults.set(matchDerivedMeshBSSIDs, forKey: Keys.matchDerivedMeshBSSIDs)
+        }
+    }
+
+    public var matchedMeshNode: MeshNodeMatch? {
+        guard snapshot.isConnected else { return nil }
+        return MeshNodeMatcher.match(
+            bssid: snapshot.bssid,
+            against: meshNodes,
+            matchDerivedBSSIDs: matchDerivedMeshBSSIDs
+        )
+    }
 
     public var menuBarMode: MenuBarDisplayMode {
         didSet {
@@ -96,6 +112,8 @@ public final class AppState {
         static let pollInterval = "sysinfo.wifi.pollInterval"
         static let pingEnabled = "sysinfo.wifi.pingEnabled"
         static let pingHost = "sysinfo.wifi.pingHost"
+        static let meshNodes = "sysinfo.wifi.meshNodes"
+        static let matchDerivedMeshBSSIDs = "sysinfo.wifi.matchDerivedMeshBSSIDs"
     }
 
     public init(defaults: UserDefaults = .standard, startMonitoring: Bool = true) {
@@ -109,11 +127,29 @@ public final class AppState {
         let rawSavedPingHost = (defaults.string(forKey: Keys.pingHost) ?? "1.1.1.1")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let savedPingHost = PingMonitor.isValidHost(rawSavedPingHost) ? rawSavedPingHost : "1.1.1.1"
+        let savedDerivedMatch = defaults.object(forKey: Keys.matchDerivedMeshBSSIDs) as? Bool ?? true
+        let savedMeshNodes: [MeshNode] = {
+            guard let data = defaults.data(forKey: Keys.meshNodes),
+                  let decoded = try? JSONDecoder().decode([MeshNode].self, from: data)
+            else {
+                return []
+            }
+            return decoded.compactMap { node in
+                guard let cleanName = TextSanitizer.sanitizeNetworkIdentifier(node.name, maxLength: 40),
+                      let cleanMAC = MeshNodeMatcher.normalizeMAC(node.macAddress)
+                else {
+                    return nil
+                }
+                return MeshNode(id: node.id, name: cleanName, macAddress: cleanMAC)
+            }
+        }()
 
         self.menuBarMode = savedMode
         self.pollInterval = interval
         self.pingEnabled = savedPingEnabled
         self.pingHost = savedPingHost
+        self.matchDerivedMeshBSSIDs = savedDerivedMatch
+        self.meshNodes = savedMeshNodes
         self.latestLatency = .empty(internetHost: savedPingHost)
         self.snapshot = .disconnected(internetHost: savedPingHost)
         self.locationState = locationManager.state
@@ -172,13 +208,69 @@ public final class AppState {
     }
 
     public func copyDiagnosticsToClipboard() {
-        let report = snapshot.diagnosticsReport(redactSensitive: true, speedTest: speedTestState.result)
+        let report = snapshot.diagnosticsReport(
+            redactSensitive: true,
+            speedTest: speedTestState.result,
+            meshNode: matchedMeshNode
+        )
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(report, forType: .string)
         // Signal clipboard history managers not to retain network identifiers
         pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         lastDiagnosticsCopiedAt = Date()
+    }
+
+    // MARK: - Mesh Node Management
+
+    @discardableResult
+    public func addMeshNode(name: String, macAddress: String) -> String? {
+        guard let cleanName = TextSanitizer.sanitizeNetworkIdentifier(name, maxLength: 40) else {
+            return "Enter a node name (e.g. Living Room)."
+        }
+        guard let cleanMAC = MeshNodeMatcher.normalizeMAC(macAddress) else {
+            return "Enter a valid MAC address (e.g. fc:91:5e:12:ba:c0)."
+        }
+        if meshNodes.contains(where: { $0.macAddress == cleanMAC }) {
+            return "A node with MAC \(cleanMAC) already exists."
+        }
+        meshNodes.append(MeshNode(name: cleanName, macAddress: cleanMAC))
+        persistMeshNodes()
+        return nil
+    }
+
+    @discardableResult
+    public func updateMeshNode(id: UUID, name: String, macAddress: String) -> String? {
+        guard let index = meshNodes.firstIndex(where: { $0.id == id }) else {
+            return "Node not found."
+        }
+        guard let cleanName = TextSanitizer.sanitizeNetworkIdentifier(name, maxLength: 40) else {
+            return "Enter a node name."
+        }
+        guard let cleanMAC = MeshNodeMatcher.normalizeMAC(macAddress) else {
+            return "Enter a valid MAC address (e.g. fc:91:5e:12:ba:c0)."
+        }
+        if meshNodes.contains(where: { $0.id != id && $0.macAddress == cleanMAC }) {
+            return "Another node already uses MAC \(cleanMAC)."
+        }
+        meshNodes[index] = MeshNode(id: id, name: cleanName, macAddress: cleanMAC)
+        persistMeshNodes()
+        return nil
+    }
+
+    public func removeMeshNode(id: UUID) {
+        meshNodes.removeAll { $0.id == id }
+        persistMeshNodes()
+    }
+
+    public func setPreviewMeshNodes(_ nodes: [MeshNode]) {
+        self.meshNodes = nodes
+    }
+
+    private func persistMeshNodes() {
+        if let encoded = try? JSONEncoder().encode(meshNodes) {
+            defaults.set(encoded, forKey: Keys.meshNodes)
+        }
     }
 
     public func startSpeedTest() {

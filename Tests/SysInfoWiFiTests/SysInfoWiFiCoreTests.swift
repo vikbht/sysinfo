@@ -271,4 +271,69 @@ struct SysInfoWiFiCoreTests {
         #expect(wifiLag.health.category == .localWiFiLag)
         #expect(wifiLag.gatewayStats.jitterMs == 20.0)
     }
+
+    @Test("MeshNodeMatcher normalizes MAC formats and resolves exact and derived radio BSSIDs")
+    func meshNodeMatchingAndDerivation() {
+        // Normalization across colon, hyphen, contiguous hex, and single-digit octets
+        #expect(MeshNodeMatcher.normalizeMAC("FC:91:5E:12:BA:C0") == "fc:91:5e:12:ba:c0")
+        #expect(MeshNodeMatcher.normalizeMAC("fc-91-5e-12-ba-c0") == "fc:91:5e:12:ba:c0")
+        #expect(MeshNodeMatcher.normalizeMAC("fc915e12bac0") == "fc:91:5e:12:ba:c0")
+        #expect(MeshNodeMatcher.normalizeMAC("fc:91:5:2:ba:e") == "fc:91:05:02:ba:0e")
+        #expect(MeshNodeMatcher.normalizeMAC("not-a-mac") == nil)
+        #expect(MeshNodeMatcher.normalizeMAC("fc:91:5e:12:ba") == nil)
+        #expect(MeshNodeMatcher.normalizeMAC("zz:91:5e:12:ba:c0") == nil)
+
+        let livingRoom = MeshNode(name: "Living Room", macAddress: "f4:f5:e8:10:20:30")
+        let office = MeshNode(name: "Office", macAddress: "f4:f5:e8:40:50:fe")
+        let nodes = [livingRoom, office]
+
+        // 1. Exact match
+        let exact = MeshNodeMatcher.match(bssid: "f4:f5:e8:10:20:30", against: nodes)
+        #expect(exact?.node == livingRoom)
+        #expect(exact?.kind == .exact)
+
+        // 2. Derived via last-octet offset (+3)
+        let offset = MeshNodeMatcher.match(bssid: "f4:f5:e8:10:20:33", against: nodes)
+        #expect(offset?.node == livingRoom)
+        #expect(offset?.kind == .derived)
+
+        // 3. Derived via IEEE LAA bit flip (0xf4 -> 0xf6) + last-octet offset
+        let laa = MeshNodeMatcher.match(bssid: "f6:f5:e8:10:20:34", against: nodes)
+        #expect(laa?.node == livingRoom)
+        #expect(laa?.kind == .derived)
+
+        // 4. Derived via Google/Nest upper-nibble virtual BSSID (0xf4 -> 0xfc) + NIC byte rollover (:fe -> :01)
+        let rollover = MeshNodeMatcher.match(bssid: "fc:f5:e8:40:51:01", against: nodes)
+        #expect(rollover?.node == office)
+        #expect(rollover?.kind == .derived)
+
+        // 5. Disabled derivation rejects derived BSSID
+        #expect(MeshNodeMatcher.match(bssid: "f6:f5:e8:10:20:34", against: nodes, matchDerivedBSSIDs: false) == nil)
+
+        // 6. Unrelated node far away in NIC space does not match
+        #expect(MeshNodeMatcher.match(bssid: "f4:f5:e8:99:88:77", against: nodes) == nil)
+        #expect(MeshNodeMatcher.match(bssid: "aa:bb:cc:10:20:30", against: nodes) == nil)
+    }
+
+    @Test("AppState validates, persists, and matches configured mesh nodes")
+    @MainActor
+    func appStateMeshNodePersistence() {
+        let suiteName = "com.sysinfo.wifi.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = AppState(defaults: defaults, startMonitoring: false)
+        #expect(state.addMeshNode(name: "", macAddress: "f4:f5:e8:10:20:30") != nil)
+        #expect(state.addMeshNode(name: "Office", macAddress: "bad-mac") != nil)
+        #expect(state.addMeshNode(name: "Office", macAddress: "F4-F5-E8-10-20-30") == nil)
+        #expect(state.addMeshNode(name: "Duplicate", macAddress: "f4:f5:e8:10:20:30") != nil)
+        #expect(state.meshNodes.count == 1)
+        #expect(state.meshNodes.first?.macAddress == "f4:f5:e8:10:20:30")
+
+        // Reload from same UserDefaults suite to verify persistence
+        let reloaded = AppState(defaults: defaults, startMonitoring: false)
+        #expect(reloaded.meshNodes.count == 1)
+        #expect(reloaded.meshNodes.first?.name == "Office")
+        #expect(reloaded.meshNodes.first?.macAddress == "f4:f5:e8:10:20:30")
+    }
 }

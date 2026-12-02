@@ -4,6 +4,7 @@ import SysInfoWiFiCore
 struct SettingsView: View {
     @Bindable var state: AppState
     @Bindable var uiState: PopoverUIState
+    let onOpenMeshNodes: () -> Void
     let onDone: () -> Void
 
     private let pingPresets = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
@@ -97,6 +98,26 @@ struct SettingsView: View {
                             }
                         }
                     }
+                }
+
+                Divider()
+
+                // Mesh Nodes Mapping
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Mesh Nodes")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(state.meshNodes.isEmpty
+                             ? "Map node MAC IDs to friendly names"
+                             : "\(state.meshNodes.count) \(state.meshNodes.count == 1 ? "node" : "nodes") configured")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Configure…", action: onOpenMeshNodes)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                 }
 
                 Divider()

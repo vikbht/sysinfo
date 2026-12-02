@@ -796,7 +796,11 @@ public struct WiFiSnapshot: Sendable, Equatable {
         }
     }
 
-    public func diagnosticsReport(redactSensitive: Bool = true, speedTest: SpeedTestResult? = nil) -> String {
+    public func diagnosticsReport(
+        redactSensitive: Bool = true,
+        speedTest: SpeedTestResult? = nil,
+        meshNode: MeshNodeMatch? = nil
+    ) -> String {
         let formatter = ISO8601DateFormatter()
         let safeSSID = TextSanitizer.sanitizeNetworkIdentifier(ssid) ?? "<Redacted / Unavailable>"
         let safeBSSID: String
@@ -816,7 +820,15 @@ public struct WiFiSnapshot: Sendable, Equatable {
             "Link Health:  \(latency.health.severity == .healthy ? "Healthy" : "\(latency.health.title) — \(latency.health.detail)")",
             "Interface:    \(interfaceName)",
             "SSID:         \(safeSSID)",
-            "BSSID:        \(safeBSSID)",
+            "BSSID:        \(safeBSSID)"
+        ]
+
+        if let meshNode {
+            let matchNote = meshNode.kind == .exact ? "exact" : "derived"
+            lines.append("Mesh Node:    \(meshNode.node.name) (\(matchNote))")
+        }
+
+        lines.append(contentsOf: [
             "PHY / Band:   \(phyMode ?? "—") · \(channelSummary)",
             "Signal RSSI:  \(rssi.map { "\($0) dBm" } ?? "—")",
             "Noise Floor:  \(noise.map { "\($0) dBm" } ?? "—")",
@@ -827,7 +839,7 @@ public struct WiFiSnapshot: Sendable, Equatable {
             "Internet Ping:\(LatencySnapshot.formatMs(latency.internetMs)) (\(netMeta))",
             "Local IP:     \(localIPv4 ?? "—")",
             "Router IP:    \(gatewayIPv4 ?? "—")"
-        ]
+        ])
 
         if let speedTest {
             let rpmStr = speedTest.overallRPM.map { "\($0) RPM (\(speedTest.responsivenessRating))" } ?? "—"

@@ -8,9 +8,13 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
 
 ## Screenshots
 
-| Dark Mode (Stacked Throughput) | Degradation Alert & Jitter/Loss | Light Mode (RSSI Readout) | Settings |
-| :---: | :---: | :---: | :---: |
-| <img src="./docs/screenshots/dashboard-dark.png" alt="SysInfo Wi-Fi Dark Mode Popover" width="215" /> | <img src="./docs/screenshots/degraded-dark.png" alt="SysInfo Wi-Fi Degradation Alert" width="215" /> | <img src="./docs/screenshots/dashboard-light.png" alt="SysInfo Wi-Fi Light Mode Popover" width="215" /> | <img src="./docs/screenshots/settings-dark.png" alt="SysInfo Wi-Fi Settings" width="215" /> |
+| Dark Mode (Stacked Throughput) | Degradation Alert & Jitter/Loss | Light Mode (RSSI Readout) |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/dashboard-dark.png" alt="SysInfo Wi-Fi Dark Mode Popover" width="270" /> | <img src="./docs/screenshots/degraded-dark.png" alt="SysInfo Wi-Fi Degradation Alert" width="270" /> | <img src="./docs/screenshots/dashboard-light.png" alt="SysInfo Wi-Fi Light Mode Popover" width="270" /> |
+
+| Settings | Mesh Nodes Configuration |
+| :---: | :---: |
+| <img src="./docs/screenshots/settings-dark.png" alt="SysInfo Wi-Fi Settings" width="270" /> | <img src="./docs/screenshots/mesh-nodes-dark.png" alt="SysInfo Wi-Fi Mesh Nodes" width="270" /> |
 
 ---
 
@@ -29,6 +33,7 @@ Built with **Swift 6**, **SwiftUI**, **CoreWLAN**, **SystemConfiguration**, and 
 - **Live Throughput** — Real-time download (`↓`) and upload (`↑`) byte rates sampled directly from the active Wi-Fi interface counters (`en0`)
 - **Gateway & Internet Ping Latency, Jitter & Packet Loss** — Concurrent, non-blocking ICMP monitoring to both your default router and a configurable internet target (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, or custom host) with rolling 30-sample jitter (`±ms`), packet loss %, and automatic root-cause alerts (**Wi-Fi / Router Lag** vs. **Upstream / ISP Slowdown** vs. **No Internet / Router Unreachable**), surfaced via a menu bar `wifi.exclamationmark` indicator, popover alert banner, and tinted latency tiles
 - **On-Demand Speed & Bufferbloat Test** — One-click native `/usr/bin/networkQuality -c` test reporting download/upload Mbps and Apple RPM responsiveness (`High / Medium / Low`)
+- **Mesh Node Friendly Names & BSSID Derivation** — Map your mesh nodes' printed base MAC IDs to human-readable names (e.g., `Living Room`, `Office`, `Upstairs`) with automatic matching of derived 2.4/5/6 GHz radio BSSIDs (LAA bit & last-octet offsets) and one-click `"Use Current"` capture
 - **60-Second Live Sparkline** — Dual-series Signal vs. Noise canvas chart to spot interference spikes and dropouts at a glance
 - **Network Details & One-Click Diagnostics** — Local IPv4, Router IP, interface name, BSSID, and a `Copy Diagnostics` button for troubleshooting
 - **Power-Aware & Native** — Automatically pauses polling on system sleep (`NSWorkspace.willSleepNotification`), refreshes immediately on network changes (`NWPathMonitor`), and supports **Launch at Login** (`SMAppService`)
